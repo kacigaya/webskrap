@@ -185,9 +185,9 @@ adapter probe; its WebGL readback and renderer were captured before that probe.
 The reports record this context loss. No browser flags or fingerprints were
 changed to hide it.
 
-Physical GPU behavior, mixed DPI, RDP reconnects and coverage of older OS releases
-remain unverified. The optional physical workflow job was not run. Hosted virtual
-GPU results do not establish those physical-machine behaviors.
+That hosted run did not verify physical GPU behavior, mixed DPI, RDP reconnects
+or older OS releases. The optional physical workflow job was not run. Hosted
+virtual GPU results do not establish those physical-machine behaviors.
 
 The final local non-live suite passed 1,125 tests with 87.83% coverage. Two
 Windows-only tests were skipped locally; the hosted Windows job ran them. Ruff,
@@ -217,3 +217,55 @@ Persistent sessions keep their normal installed-Chrome-first selection. Reports
 include native screen sizes and window positions. The tests also check that the
 window center lies within its assigned display, even when two displays have the
 same resolution. No new Actions run was started for this follow-up.
+
+## Physical Windows validation, 2026-12-04
+
+PR #91 at base commit `026af42`, with the relative-profile fix below, was tested
+on a physical Windows 11 Pro machine (build 26300, x64), with Python 3.13.18,
+Google Chrome 158.0.8127.108, Chrome for Testing 158.0.8127.107, Intel UHD
+Graphics 630 (driver 27.20.100.8190), and VDD 25.7.23. Two extended virtual
+monitors were configured at 100% scaling with the requested test modes.
+
+The display suite passed 62 tests with four platform-specific skips. All three
+real-browser integration tests ran: a 1280x720 session, concurrent 1280x720 and
+1366x768 sessions, and a persistent 1920x1080 session reopened after a browser
+crash. Native window placement, helper shutdown, temporary-directory cleanup
+and restoration of the previous Windows display modes passed. Both WebGL and
+WebGPU returned the expected pixel values using the Intel GPU; WebGL context
+loss was false in every saved probe.
+
+```powershell
+$env:WEBSKRAP_REQUIRE_VIRTUAL_DISPLAY = '1'
+$env:WEBSKRAP_VIRTUAL_DISPLAY_CHANNEL = 'chrome'
+$env:WEBSKRAP_VIRTUAL_DISPLAY_REPORT = '.cache/pr91-windows/display-report'
+uv run --extra dev pytest -q -rs tests/test_display.py tests/test_display_helper.py tests/test_display_macos.py tests/test_display_windows.py tests/test_virtual_display_integration.py
+```
+
+The final non-live suites passed 954 unit tests and 157 browser tests, with 28
+platform-specific skips. Combined Windows coverage was 86.29%, above the 85%
+gate. The browser suite used Chrome for Testing for temporary sessions and
+installed Chrome for persistent sessions; all three display integration tests
+passed again with that selection. Ruff, formatting, Windows Pyright, Bandit,
+pip-audit, package build and Twine metadata checks passed.
+
+This checkout initially had `core.symlinks=false`; its tracked links were
+restored before testing. The unit suite ran elevated because its security tests
+create symlinks and the normal user lacked that privilege. The browser suite
+ran without elevation, with a separate pytest temporary directory. Coverage
+was combined from these two runs.
+
+Live virtual-display tests passed eight tests with one HTTP 502 skip. The
+headed live suite passed 16 tests, skipped the same unavailable site and timed
+out waiting for BrowserScan's `networkidle` event. That test passed on one
+targeted retry; the initial timeout remains recorded in its log.
+
+Live testing exposed a Windows launch failure with relative persistent profile
+paths: Chrome ignored the requested profile and handed the launch to an
+existing browser. The shared launcher now resolves the path before passing it
+to Chrome. A real-browser regression test verifies a relative profile whose
+name contains spaces, including creation of its `Local State` file.
+
+This verifies the tested console session and uniform DPI layout. Mixed DPI,
+RDP reconnects, Session 0 services and other Windows/GPU versions still need
+separate validation. Local JSON probes and test logs are under
+`.cache/pr91-windows/`; no Actions run was started for this validation.

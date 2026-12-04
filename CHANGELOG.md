@@ -18,6 +18,9 @@ history, so they summarize each release rather than list every change.
 
 ### Fixed
 
+- Relative persistent profile paths are resolved before launching Chromium.
+  On Windows, Chrome otherwise ignores the profile and can open an existing
+  browser session instead of the requested automated session.
 - macOS virtual displays wait until WindowServer reports the new arrangement
   to other apps before Chrome launches, and placement retries really move the
   window. Chrome no longer sometimes stays on the physical screen. A placement

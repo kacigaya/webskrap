@@ -238,6 +238,20 @@ async def test_port_transport_attaches_over_websocket(server: str, sandbox_suppo
     assert browser.process.poll() is not None  # the browser process exited
 
 
+async def test_relative_profile_is_used_by_the_browser(
+    server: str, config: SessionConfig, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    profile = Path("profile with spaces")
+    config = config.model_copy(update={"user_data_dir": profile})
+    async with WebSkrapClient(default_config=config) as client:
+        session = await client.session("relative-profile")
+        page = await session.new_page()
+        await page.goto(server, wait_until="load", timeout_s=20)
+        assert await page.evaluate("document.title") == "Hello"
+    assert (profile / "Local State").is_file()
+
+
 @pytest.mark.parametrize(("policy", "outcome"), [("allow", "registered"), ("block", "refused")])
 async def test_blocked_service_workers_cannot_register(
     server: str, config: SessionConfig, policy: str, outcome: str

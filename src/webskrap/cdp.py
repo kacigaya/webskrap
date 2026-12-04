@@ -888,7 +888,7 @@ async def launch(
         raise WebSkrapError(msg, code=ErrorCode.BROWSER_LAUNCH)
 
     temp_dir = Path(tempfile.mkdtemp(prefix="webskrap-cdp-"))
-    profile = temp_dir / "user-data" if user_data_dir is None else user_data_dir
+    profile = temp_dir / "user-data" if user_data_dir is None else user_data_dir.resolve()
     profile.mkdir(parents=True, exist_ok=True)
     log_path = temp_dir / "browser.log"
     channel_flag = "--remote-debugging-pipe" if transport == "pipe" else "--remote-debugging-port=0"
