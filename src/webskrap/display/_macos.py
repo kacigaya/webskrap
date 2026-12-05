@@ -27,9 +27,9 @@ from ctypes import c_bool, c_double, c_int32, c_uint32, c_void_p
 from pathlib import Path
 from typing import Any
 
-from webskrap.cdp import CDPConnection, CDPPage
+from webskrap.driver.cdp import CDPConnection, CDPPage
 from webskrap.errors import ErrorCode, WebSkrapError
-from webskrap.paths import secure_directory
+from webskrap.security.paths import secure_directory
 
 OBJC_PATH = "/usr/lib/libobjc.A.dylib"
 SYSTEM_PATH = "/usr/lib/libSystem.B.dylib"

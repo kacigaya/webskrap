@@ -103,6 +103,14 @@ jobs:
         env:
           COVERAGE_FILE: .coverage.browser
         run: uv run --extra dev pytest -q -m "browser and not live" --cov
+      - name: Cloudflare Turnstile official test sitekey
+        env:
+          WEBSKRAP_LIVE: "1"
+        run: uv run --extra dev pytest -q tests/live/test_turnstile_live.py
+      - name: reCAPTCHA and hCaptcha official test keys
+        env:
+          WEBSKRAP_LIVE: "1"
+        run: uv run --extra dev pytest -q tests/live/test_recaptcha_live.py
       - if: runner.os == 'Linux'
         uses: actions/upload-artifact@v7
         with:

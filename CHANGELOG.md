@@ -11,6 +11,13 @@ history, so they summarize each release rather than list every change.
 
 ### Added
 
+- `webskrap browser watch` and MCP `browser_watch` open a private live view
+  of a running browser session, with optional click, typing, and scroll controls. The view
+  streams page changes and settles to a lossless image. Links expire after 15 minutes.
+- `browser open --device-scale-factor`, MCP `browser_open(device_scale_factor=...)`
+  and `SessionConfig(device_scale_factor=...)` render more device pixels per
+  CSS pixel for sharper screenshots and live views. The screen keeps its CSS
+  size. Off by default, because pages see the new `devicePixelRatio`.
 - Native virtual-display backends for macOS CoreGraphics and a preconfigured
   Windows Virtual Display Driver monitor pool. Linux keeps Xvfb and Mesa.
   Added lifecycle tests and a real-display CI workflow. macOS and Windows
@@ -29,6 +36,119 @@ history, so they summarize each release rather than list every change.
   macOS gives it unless it overlaps another display. Back-to-back temporary
   sessions of the same size reuse one display, which is removed after 15 idle
   seconds or by `webskrap.display.release_idle()`.
+
+## [4.1.1] - 2026-11-23
+
+### Fixed
+
+- Fastly's Client Challenge page now returns `blocked` (challenge). Before, it
+  returned HTTP 200 with `ok: true`, and only its title showed the challenge.
+  WebSkrap waits up to 15 seconds for it to reload, as for other self-clearing
+  interstitials.
+
+## [4.1.0] - 2026-11-23
+
+### Changed
+
+- Browsers that the MCP server launched with `browser_open` close when the
+  server shuts down. Each one held about 400 MB (PSS) locally. Profiles stay on
+  disk, and sessions opened with `webskrap browser open` keep running.
+- `WEBSKRAP_BROWSER_IDLE_TIMEOUT_S` (off by default) closes the MCP server's own
+  browsers after that many seconds without a browser tool call.
+- Cookie decline waits the full `decline_cookies_timeout_ms` only when the page
+  shows a consent platform signal: a hidden notice, a TCF locator frame, or a
+  consent platform script or iframe. Other pages stop looking after 500 ms. A
+  default MCP fetch of a page without a notice is about 1.5 s faster.
+- `CDPPage.evaluate` reuses one isolated world per document instead of making
+  a new V8 context on every call. Fetches, waits, and consent checks call it
+  in loops. In a local 600-call polling test, renderer memory growth fell from
+  158 MB to 9 MB, and each call took 0.5 ms instead of 2.5 ms. Globals a script
+  defines now persist across `evaluate` calls on the same document.
+
+### Fixed
+
+- `browser_open` and `webskrap browser open` start Chromium in a worker
+  thread. Other MCP tool calls no longer stall while it starts; locally the
+  longest event-loop stall fell from about 400 ms to about 10 ms. If the call
+  is cancelled during the launch, the new browser is stopped.
+
+## [4.0.1] - 2026-11-23
+
+### Changed
+
+- Concurrent unnamed MCP fetches can share a headless Chromium instance when
+  their browser settings match. Each fetch uses a separate browser context for
+  cookies and storage. Chromium closes when the last fetch finishes.
+- Compatible named MCP fetch sessions share a headless Chromium instance.
+  Each name keeps its own cookies and storage until closed. Chromium closes
+  when the last name in the pool closes.
+
+## [4.0.0] - 2026-11-20
+
+### Added
+
+- `solve_recaptcha` (CLI `--solve-recaptcha`; MCP `fetch`, `stealth_fetch`,
+  `browser_open` and `browser_goto`) clicks the reCAPTCHA v2 or hCaptcha
+  checkbox on a 403, 429 or 503 page that carries the widget. Off by default.
+  The checkbox is read in the provider's cross-site frame through CDP and
+  clicked along a human cursor path, again after 15 s if the page has not
+  cleared, at most twice within 60 s. An image challenge is never touched: the
+  call reports `blocked` at once.
+- `browser_solve_captcha` (CLI `webskrap browser solve-captcha`) clicks a
+  reCAPTCHA v2 or hCaptcha checkbox inside a form and reports `captcha.state`
+  (`checked`, `challenge`, `gone`, `timeout` or `not_found`).
+
+### Changed
+
+- Removed flat internal import modules such as `webskrap.client`,
+  `webskrap.models` and `webskrap.cdp`. Import public symbols from `webskrap`;
+  CLI commands and MCP tool names stay the same. For module-based MCP startup,
+  use `python -m webskrap.interfaces.mcp_server`. The long MCP guide moved to
+  `src/webskrap/interfaces/guide.md`.
+- A 403, 429 or 503 page that carries a reCAPTCHA v2 or hCaptcha checkbox is
+  now detected as a challenge, so fetch raises `blocked` and browser sessions
+  report it, instead of returning the page as an ordinary HTTP error.
+- Turnstile's checkbox click is now the public `turnstile.click`, shared with
+  the reCAPTCHA and hCaptcha solver.
+
+### Fixed
+
+- Short action timeouts no longer shorten the WebSocket handshake when
+  reconnecting to a browser session.
+
+## [3.7.0] - 2026-11-18
+
+### Added
+
+- `solve_cloudflare` (CLI `--solve-cloudflare`; MCP `fetch`, `stealth_fetch`,
+  `browser_open` and `browser_goto`) clicks Cloudflare's Turnstile checkbox on
+  its "Just a moment" page, like Scrapling's option of the same name. Off by
+  default. The checkbox is found in the widget's closed shadow root through
+  CDP and clicked along a human cursor path, again after 20 s if the page has
+  not cleared, at most three times within 60 s. Success needs the real page to
+  load with no challenge left on it.
+- `solve_datadome` (CLI `--solve-datadome`; same MCP tools) drags DataDome's
+  slider CAPTCHA onto its slot. Off by default. The handle and slot are
+  measured in DataDome's cross-site frame through CDP, and the drag follows a
+  human rhythm, again after 10 s if the page has not cleared, at most three
+  times within 60 s. A hard block has no slider and stays `blocked`.
+- `solve_perimeterx` (CLI `--solve-perimeterx`; same MCP tools) holds the
+  Press & Hold button of HUMAN Security (formerly PerimeterX). Off by default.
+  The button is found in the challenge's same-process frame through CDP and
+  held with a small tremor until its progress fill completes, again after 8 s
+  if the page has not cleared, at most three times within 60 s.
+
+### Changed
+
+- HUMAN's Press & Hold page (`#px-captcha`) is now detected as a challenge, so
+  fetch raises `blocked` and browser sessions report it, instead of returning
+  the 403 page as an ordinary HTTP error.
+
+### Fixed
+
+- The wait after a self-clearing interstitial reloaded could return on the
+  previous document's lifecycle event, so a fetch could read the new page
+  before it finished loading.
 
 ## [3.6.1] - 2026-11-17
 
@@ -1141,7 +1261,12 @@ entries below.
 
 Earlier releases (0.1.0 - 0.4.9) are recorded in the git history and tags only.
 
-[Unreleased]: https://github.com/kacigaya/webskrap/compare/v3.6.1...HEAD
+[Unreleased]: https://github.com/kacigaya/webskrap/compare/v4.1.1...HEAD
+[4.1.1]: https://github.com/kacigaya/webskrap/compare/v4.1.0...v4.1.1
+[4.1.0]: https://github.com/kacigaya/webskrap/compare/v4.0.1...v4.1.0
+[4.0.1]: https://github.com/kacigaya/webskrap/compare/v4.0.0...v4.0.1
+[4.0.0]: https://github.com/kacigaya/webskrap/compare/v3.7.0...v4.0.0
+[3.7.0]: https://github.com/kacigaya/webskrap/compare/v3.6.1...v3.7.0
 [3.6.1]: https://github.com/kacigaya/webskrap/compare/v3.6.0...v3.6.1
 [3.6.0]: https://github.com/kacigaya/webskrap/compare/v3.5.0...v3.6.0
 [3.5.0]: https://github.com/kacigaya/webskrap/compare/v3.4.0...v3.5.0

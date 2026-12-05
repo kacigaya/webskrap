@@ -30,6 +30,7 @@ from pathlib import Path
 
 from webskrap.display._xvfb import DIRECTORY_PREFIX, STOP_TIMEOUT_S
 from webskrap.errors import ErrorCode, WebSkrapError
+from webskrap.security.process import windows_process_start
 
 START_TIMEOUT_S = 30.0
 READY_FILE = "display.json"
@@ -179,11 +180,9 @@ def _remove_directory(directory: Path) -> None:
 
 def _is_helper(pid: int, directory: Path) -> bool:
     if sys.platform == "win32":
-        from webskrap.browser_session import _windows_process_start
-
         with suppress(OSError, ValueError, KeyError, TypeError):
             ready = json.loads((directory / READY_FILE).read_text(encoding="utf-8"))
-            started = _windows_process_start(pid)
+            started = windows_process_start(pid)
             return started is not None and started.isoformat() == ready["created_at"]
         return False
     try:
@@ -287,9 +286,7 @@ def run(
             ready = directory / f"{READY_FILE}.tmp"
             state: dict[str, int | str] = {"x": x, "y": y}
             if sys.platform == "win32":
-                from webskrap.browser_session import _windows_process_start
-
-                started = _windows_process_start(os.getpid())
+                started = windows_process_start(os.getpid())
                 if started is not None:
                     state["created_at"] = started.isoformat()
             ready.write_text(json.dumps(state), encoding="utf-8")

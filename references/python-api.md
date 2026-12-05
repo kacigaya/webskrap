@@ -1,7 +1,8 @@
 # Python API
 
 Read this reference for Python API work. Confirm signatures and defaults in
-`src/webskrap/client.py` and `src/webskrap/models.py` before changing code.
+`src/webskrap/scraping/client.py`, `src/webskrap/scraping/session.py` and
+`src/webskrap/config/models.py` before changing code.
 
 ## Fetch or session
 
@@ -79,8 +80,8 @@ sessions for unrelated callers.
 
 ## Pages you drive yourself
 
-`session.new_page()` returns a `webskrap.cdp.CDPPage` with the session's
-profile and policies applied. Close it with `session.close_page(page)`.
+`session.new_page()` returns a CDP page with the session's profile and policies
+applied. Close it with `session.close_page(page)`.
 
 ```python
 async with WebSkrapClient() as client:
@@ -107,7 +108,7 @@ CSS selector or snapshot ref that must become visible after consent dismissal an
 extraction. Its wait uses `timeout_ms` or `navigation_timeout_ms` separately from
 navigation. A missing selector raises a timeout. A blank selector is a usage error.
 
-Known challenge pages (DataDome, Cloudflare, Akamai, AWS WAF) and provider block pages (Cloudflare, Akamai) raise `WebSkrapError` with
+Known challenge pages (DataDome, Cloudflare, HUMAN, Akamai, Fastly, AWS WAF, and reCAPTCHA or hCaptcha on a 403, 429 or 503 page) and provider block pages (Cloudflare, Akamai) raise `WebSkrapError` with
 `code=ErrorCode.BLOCKED`, even when served with HTTP 200. `error.hint`
 holds a kind-specific hint. Ordinary HTTP errors
 still return `FetchResult(ok=False)`. Detection uses active provider markers and
@@ -123,6 +124,15 @@ config = SessionConfig(decline_cookies=True, decline_cookies_timeout_ms=2_000)
 `FetchResult.cookie_notice_declined` reports `"cmp"`, `"text"`, or `None`.
 `session.decline_cookies(page)` applies the same handling to a page controlled
 by the caller.
+
+`SessionConfig(solve_cloudflare=True)`, or `session.fetch(url, solve_cloudflare=True)`
+for one call, clicks Cloudflare's Turnstile checkbox on its "Just a moment"
+page and waits up to 60 seconds for the real page. `solve_datadome=True` does
+the same for DataDome's slider CAPTCHA, and `solve_perimeterx=True` for HUMAN's
+Press & Hold button. `solve_recaptcha=True` clicks a reCAPTCHA v2 or hCaptcha
+checkbox on a 403, 429 or 503 page. For a checkbox inside a form,
+`await browser_session.solve_captcha(page)` clicks it and returns
+`captcha.state`. Use them responsibly.
 
 Link collection is opt-in with `include_links=True` and capped by `max_links`.
 Links resolve against the final URL. Duplicate and `javascript:` targets are
@@ -192,3 +202,10 @@ config = SessionConfig(
   On Linux, locale and timezone come from the browser environment.
 - `"full"`: also viewport, screen, device scale, touch and user agent, as
   WebSkrap 2.x did. Each override is a surface that a page can cross-check.
+
+`device_scale_factor` (1 to 4, default None) renders more device pixels per
+CSS pixel through `--force-device-scale-factor`, for sharper screenshots and
+live views. WebSkrap scales the headless screen and the virtual display by
+the same factor, so `screen` keeps its CSS size. Pages still see the new
+`devicePixelRatio` and `resolution` media query, so leave it off on
+detection-sensitive pages. It works without `profile_mode="full"`.

@@ -1,7 +1,7 @@
 # CLI
 
 Read this reference when changing or using `webskrap` commands. Treat
-`src/webskrap/cli.py` and `src/webskrap/browser_cli.py` as the source of truth
+`src/webskrap/interfaces/cli.py` and `src/webskrap/interfaces/browser_cli.py` as the source of truth
 for arguments and help text.
 
 ## One-shot commands
@@ -35,7 +35,7 @@ long page. Do not re-fetch with an ever larger limit.
 Pass `--ready-selector '#content'` (CSS or a snapshot ref) to wait for visible content after consent
 dismissal. `--timeout-ms` applies separately to navigation and the readiness wait.
 A missing selector exits 3 (`timeout`). A known challenge or block page
-(DataDome, Cloudflare, Akamai, AWS WAF) exits 11 (`blocked`) without retrying,
+(DataDome, Cloudflare, HUMAN, Akamai, Fastly, AWS WAF, and reCAPTCHA or hCaptcha on a 403, 429 or 503 page) exits 11 (`blocked`) without retrying,
 including one served with HTTP 200.
 Ordinary HTTP error pages still return a result with `ok: false`.
 
@@ -73,9 +73,18 @@ for an http or https proxy, set `WEBSKRAP_PROXY_USERNAME` and
 or a configured Virtual Display Driver monitor (Windows), for the session
 lifetime. macOS and Windows share the logged-in desktop. `--gpu mesa` and `--profile-mode locale --profile NAME`
 work as for `fetch`; `full` mode is not offered for sessions.
+`--device-scale-factor 2` renders two device pixels per CSS pixel for sharper
+screenshots and live views. The screen keeps its CSS size, but pages see
+`devicePixelRatio` 2, so it is off by default. Like the other launch settings,
+reopening a running session with a different value is refused.
 
 ```bash
 webskrap browser open https://example.com --decline-cookies
+webskrap browser goto https://example.com --solve-cloudflare
+webskrap browser goto https://example.com --solve-datadome
+webskrap browser goto https://example.com --solve-perimeterx
+webskrap browser goto https://example.com --solve-recaptcha
+webskrap browser solve-captcha
 webskrap browser snapshot
 webskrap browser click e15
 webskrap browser fill "input[name=q]" "chromium"
@@ -114,6 +123,24 @@ Commands act on the current tab. `tab-list`, `tab-new [url]`,
 `tab-select <index>` and `tab-close [index]` manage tabs; a popup or a new tab
 becomes current. Current limitations are no network mocking, tracing, or
 video, and history navigation that reloads.
+
+## Watch a session live
+
+```bash
+webskrap browser open https://example.com -s visual --device-scale-factor 2
+webskrap browser watch visual --allow-control
+```
+
+`watch` prints a private `http://127.0.0.1:PORT/#TOKEN` link and serves it
+until Ctrl+C or expiry after 15 minutes. Open the full link on the same
+machine, for example in T3 Code Preview, or through a private port forward.
+The token is in the fragment; anyone with the link and the port can see the
+viewport. `--allow-scroll` adds wheel and key scrolling. `--allow-control`
+adds clicks and typing, so share it only with people trusted to act in the
+session. The viewer follows the current tab, streams page changes, and
+settles to a lossless frame when the page is still. It stops streaming when
+no viewer has polled for 5 seconds. Implementation and tests:
+`src/webskrap/browser/live_view.py`, `tests/browser/test_live_view.py`.
 
 ## Vision and coordinate input
 
