@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import time
+from itertools import product
 
 import pytest
 
@@ -94,6 +95,37 @@ def test_stray_end_tags_under_deep_nesting_stay_linear() -> None:
     root = parse_html("<div>" * depth + "</x>" * depth + "<b>y</b>")
     assert time.perf_counter() - started < 5
     assert [b.text for b in root.css("div > b")] == ["y"]
+
+
+@pytest.mark.parametrize("depth", [0, 1, 4])
+def test_ignored_markup_preserves_text_runs_and_open_elements(depth: int) -> None:
+    fragments = ("a", "&amp;", "😀")
+    expected = ("a", "&", "😀")
+    gaps = ("<!-- gap -->", "</stray>", "<!-- gap --></stray>")
+    for first, second in product(gaps, repeat=2):
+        run = first.join(fragments)
+        markup = f"{run}{'<div>' * depth}{run}{second}<b>{run}</b>{run}{'</div>' * depth}"
+        root = parse_html(markup)
+        parent = root
+        text = "".join(expected)
+        if depth:
+            assert root.children[0] == text
+            for element in root.css("div"):
+                assert element.parent is parent
+                parent = element
+        before, bold, after = parent.children
+        assert before == (text if depth else text * 2)
+        assert isinstance(bold, Element)
+        assert bold.parent is parent
+        assert bold.children == [text]
+        assert after == text
+
+
+def test_fragmented_text_stays_with_its_parent_when_tags_close_implicitly() -> None:
+    for first, second in product(("<!-- gap -->", "</stray>"), repeat=2):
+        root = parse_html(f"<ul><li>a{first}b<li>c{second}d</ul>e{first}f")
+        assert [node.children for node in root.css("ul > li")] == [["ab"], ["cd"]]
+        assert root.children[-1] == "ef"
 
 
 def test_fetch_result_css_reparses_only_when_text_changes() -> None:

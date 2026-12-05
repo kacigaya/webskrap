@@ -25,6 +25,8 @@ history, so they summarize each release rather than list every change.
 
 ### Fixed
 
+- HTML parsing joins adjacent text once, so comments and stray closing tags
+  no longer make large text runs slow to parse.
 - Relative persistent profile paths are resolved before launching Chromium.
   On Windows, Chrome otherwise ignores the profile and can open an existing
   browser session instead of the requested automated session.

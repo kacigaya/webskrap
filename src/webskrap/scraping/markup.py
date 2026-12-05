@@ -290,11 +290,22 @@ class _TreeBuilder(HTMLParser):
         self.root = Element("#document", {}, None)
         self._open = [self.root]
         self._counts: Counter[str] = Counter()
+        self._text: list[str] = []
+
+    def close(self) -> None:
+        super().close()
+        self._flush_text()
+
+    def _flush_text(self) -> None:
+        if self._text:
+            self._open[-1].children.append("".join(self._text))
+            self._text.clear()
 
     def _pop(self) -> None:
         self._counts[self._open.pop().tag] -= 1
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        self._flush_text()
         closers = _IMPLIED_END.get(tag, frozenset())
         while len(self._open) > 1 and (
             self._open[-1].tag in closers or (tag in _CLOSES_P and self._open[-1].tag == "p")
@@ -312,17 +323,13 @@ class _TreeBuilder(HTMLParser):
     def handle_endtag(self, tag: str) -> None:
         if self._counts[tag] <= 0:
             return
+        self._flush_text()
         while self._open[-1].tag != tag:
             self._pop()
         self._pop()
 
     def handle_data(self, data: str) -> None:
-        children = self._open[-1].children
-        last = children[-1] if children else None
-        if isinstance(last, str):
-            children[-1] = last + data
-        else:
-            children.append(data)
+        self._text.append(data)
 
 
 def parse_html(html: str) -> Element:
