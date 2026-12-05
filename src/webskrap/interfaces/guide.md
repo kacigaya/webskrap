@@ -150,7 +150,9 @@ automated access, and at a polite rate. Passing a challenge does not grant
 permission to collect data you may not collect.
 
 `profile_mode="native"` keeps the browser's own identity across documents and
-workers. On Linux, `virtual_display=True` runs that browser headed on Xvfb.
+workers. `virtual_display=True` runs headed on Xvfb (Linux), CoreGraphics
+(macOS), or a preconfigured Virtual Display Driver monitor (Windows). The
+last two need a logged-in desktop and share it with other apps.
 This avoids headless-specific values without replacing JavaScript APIs.
 It does not guarantee that a site will accept the browser or its exit IP.
 
@@ -166,8 +168,8 @@ high-entropy client hints in Chromium. It is not equivalent to headed mode.
 
 The hint depends on the kind. For a block, change the exit IP or try
 `virtual_display=True`. For a challenge, try `virtual_display=True`, headed
-mode, or a persistent `user_data_dir`. On Linux with Xvfb installed, the hint
-names `virtual_display=True` first. Errors carry no page text, IP addresses,
+mode, or a persistent `user_data_dir`. Where a virtual display can start, the
+hint names `virtual_display=True` first. Errors carry no page text, IP addresses,
 Ray IDs or reference IDs. Detection cannot identify every challenge or
 guarantee that later interactions will succeed. Stop automatic retries on
 `blocked`.

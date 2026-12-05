@@ -14,7 +14,7 @@ import pytest
 
 from webskrap.browser import browser_session, channels
 from webskrap.browser.executable import find_executable
-from webskrap.challenges import xvfb_available
+from webskrap.display import available
 from webskrap.driver.cdp import CDPPage
 from webskrap.errors import WebSkrapError
 
@@ -144,7 +144,9 @@ def browser_modes() -> list[Any]:
         pytest.param(
             {"virtual_display": True},
             id="virtual-display",
-            marks=pytest.mark.skipif(not xvfb_available(), reason="virtual_display needs Xvfb"),
+            marks=pytest.mark.skipif(
+                not available(), reason="virtual_display needs a Virtual Display"
+            ),
         ),
         pytest.param(
             {"headless": False},

@@ -53,8 +53,8 @@ the localized title of a block page as a signal.
 
 The `blocked` hint depends on the kind of page. For a block, change the exit IP
 or try `virtual_display=True`. For a challenge, try `virtual_display=True`,
-headed mode, or a persistent `user_data_dir`. On Linux with Xvfb installed, the
-hint names `virtual_display=True` first. Errors carry no page text, IP
+headed mode, or a persistent `user_data_dir`. Where a virtual display can start,
+the hint names `virtual_display=True` first. Errors carry no page text, IP
 addresses, Ray IDs or reference IDs. Detection cannot find every challenge or
 promise that later interactions succeed. Stop automatic retries on `blocked`.
 
@@ -344,9 +344,15 @@ WebSkrap starts one Xvfb per session and stops it when the session closes. A
 process killed with SIGKILL leaves its Xvfb running. The server listens on no
 TCP port and accepts only clients that hold a random MIT-MAGIC-COOKIE from an
 owner-only file, so other local users cannot connect. It needs the `Xvfb`
-binary (Debian/Ubuntu: `apt install xvfb`). Without it, or off Linux, the
-session fails with a `browser_launch` error. `virtual_display` applies only
-when `headless=True`.
+binary (Debian/Ubuntu: `apt install xvfb`). Without it, the session fails with
+a `browser_launch` error. `virtual_display` applies only when `headless=True`.
+
+On macOS, WebSkrap uses CoreGraphics `CGVirtualDisplay` through Python ctypes.
+On Windows, it leases a preconfigured monitor from the open-source Virtual
+Display Driver. These backends need a logged-in desktop. Their displays share
+that desktop; they do not provide Xvfb access isolation. Windows needs prior
+administrator setup and one driver monitor per concurrent session. Neither
+backend falls back to headless mode. See the [platform setup and test limits](https://github.com/kacigaya/webskrap/blob/main/docs/virtual-display.md).
 
 ### Masking the user agent
 

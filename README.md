@@ -110,9 +110,11 @@ give you one.
 
 ## Browser identity
 
-Keep `profile_mode="native"` to show the browser's own identity. On Linux with
-Xvfb, `virtual_display=True` runs a headed browser with no visible window. Full
-profile emulation helps with device tests, but cannot replace every worker or
+Keep `profile_mode="native"` for the browser's own identity. On Linux with Xvfb,
+`virtual_display=True` runs a headed browser without a visible desktop window.
+macOS uses CoreGraphics. Windows needs a configured Virtual Display Driver.
+These two platforms share the logged-in desktop. See [setup and test limits](docs/virtual-display.md).
+Full profile emulation helps with device tests, but cannot replace every worker or
 iframe value. See the [identity limits](src/webskrap/interfaces/guide.md).
 
 ## Python batches

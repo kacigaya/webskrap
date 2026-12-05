@@ -229,8 +229,9 @@ session's traffic. Open a proxied session with
 
 `browser_open` also takes the native stealth settings of `stealth_fetch`:
 
-- `virtual_display`: headed Chromium on a private Xvfb display that lives as
-  long as the session (Linux).
+- `virtual_display`: headed Chromium on a virtual display that lives as long as
+  the session (Xvfb on Linux, CoreGraphics on macOS, or a configured Virtual
+  Display Driver monitor on Windows; the last two share the logged-in desktop).
 - `gpu`: `mesa` renders WebGL through Mesa's lavapipe. `auto` picks it under
   `virtual_display` on a host without a GPU when lavapipe is installed.
 - `profile_mode` `locale` with a `profile`: timezone and languages set at

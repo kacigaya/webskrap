@@ -13,7 +13,6 @@ from anyio import CancelScope
 
 from webskrap.browser.consent import SETTLED_PAGE_TIMEOUT_MS
 from webskrap.browser.consent import decline_cookies as _decline_cookies
-from webskrap.browser.display import VirtualDisplay
 from webskrap.challenges import (
     raise_for_challenge,
     record_documents,
@@ -24,6 +23,7 @@ from webskrap.challenges import (
 from webskrap.config.models import ResourcePolicy, SessionConfig, WaitUntil
 from webskrap.config.profile import BrowserProfile
 from webskrap.config.search import SearchEngine
+from webskrap.display import VirtualDisplay
 from webskrap.driver import cdp_dom, cdp_setup
 from webskrap.driver.cdp import CDPPage
 from webskrap.driver.launch import CDPBrowser

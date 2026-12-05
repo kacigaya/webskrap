@@ -105,11 +105,12 @@ are done:
 | --- | --- |
 | `driver/` | CDP connection, transports, page setup, DOM actions, and snapshots |
 | `browser/` | Browser discovery, process lifecycle, persistent sessions, and navigation |
+| `display/` | Virtual display backends: Linux Xvfb, macOS CoreGraphics, Windows Virtual Display Driver |
 | `scraping/` | Python client, fetch sessions, search, and result models |
 | `challenges/` | Challenge detection and opt-in handling |
 | `config/` | Session configuration, profiles, and value parsing |
 | `interfaces/` | CLI commands and MCP tools |
-| `security/` | URL policy and path confinement |
+| `security/` | URL policy, path confinement, and process identity |
 
 ```text
 src/webskrap/
@@ -120,9 +121,10 @@ src/webskrap/
 ├── challenges/    # Challenge detection and opt-in handling
 ├── config/        # Session settings, profiles, and value parsing
 ├── driver/        # CDP connection, launch, targets, page setup, snapshots
+├── display/       # Virtual displays: Linux Xvfb, macOS CoreGraphics, Windows
 ├── interfaces/    # CLI, MCP tools, and the MCP guide resource text
 ├── scraping/      # Client, fetch sessions, search, result models, HTML parsing
-└── security/      # URL policy and path confinement
+└── security/      # URL policy, path confinement, and process identity
 ```
 
 Import public symbols from `webskrap`. The former flat internal modules

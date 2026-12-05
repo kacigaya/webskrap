@@ -179,8 +179,9 @@ async def browser_open(
         solve_recaptcha: With url, click a reCAPTCHA v2 or hCaptcha checkbox
             on a 403, 429 or 503 page and wait up to 60 s for the real page.
             Use responsibly.
-        virtual_display: Run headed Chromium on a private Xvfb display
-            instead of headless (Linux with Xvfb). No HeadlessChrome token
+        virtual_display: Run headed Chromium on a virtual display
+            instead of headless (Linux Xvfb, macOS, Windows with the Virtual
+            Display Driver). No HeadlessChrome token
             and full client hints. The display lives as long as the session.
         gpu: WebGL renderer. "auto" is Chromium's choice (SwiftShader
             without a GPU), and "mesa" under virtual_display without a GPU

@@ -37,10 +37,10 @@ from uuid import uuid4
 from webskrap import SessionConfig, WebSkrapClient
 from webskrap.browser import actions, browser_session
 from webskrap.browser.browser_session import sandbox_enabled
-from webskrap.browser.display import VirtualDisplay
 from webskrap.browser.executable import find_executable
 from webskrap.challenges import _DETECT_SCRIPT
 from webskrap.config.profiles import get_profile
+from webskrap.display import VirtualDisplay
 from webskrap.driver import cdp_dom
 from webskrap.driver.cdp import CDPPage
 from webskrap.driver.launch import launch

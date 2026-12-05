@@ -7,7 +7,7 @@ import signal
 import subprocess  # nosec B404  # noqa: S404 - fixed argv for Chromium, never a shell
 import sys
 from contextlib import suppress
-from datetime import UTC, datetime, timedelta
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -15,12 +15,9 @@ from webskrap.browser.session_state import (
     _acquire_session_operation_lock as _acquire_session_operation_lock,
 )
 from webskrap.driver.launch import kill_windows_process_tree
+from webskrap.security.process import windows_process_start as _windows_process_start
 
 LAUNCH_TIMEOUT_S = 20.0
-
-
-_PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
-_STILL_ACTIVE = 259
 
 
 PROXY_AUTH_MODULE = "webskrap.browser.proxy_auth"
@@ -86,42 +83,6 @@ def _windows_session_running(pid: int, created_at: str | None) -> bool:
     # created_at is truncated to whole seconds, so allow one second after it.
     earliest = recorded - timedelta(seconds=LAUNCH_TIMEOUT_S + 5)
     return earliest <= started <= recorded + timedelta(seconds=1)
-
-
-def _windows_process_start(pid: int) -> datetime | None:
-    """Return when a live Windows process started, or None if it is gone."""
-    if sys.platform != "win32":
-        return None
-    import ctypes
-    from ctypes import wintypes
-
-    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
-    kernel32.OpenProcess.restype = wintypes.HANDLE
-    kernel32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
-    kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
-    handle = kernel32.OpenProcess(_PROCESS_QUERY_LIMITED_INFORMATION, False, pid)
-    if not handle:
-        return None
-    try:
-        exit_code = wintypes.DWORD()
-        if not kernel32.GetExitCodeProcess(handle, ctypes.byref(exit_code)):
-            return None
-        if exit_code.value != _STILL_ACTIVE:
-            return None
-        created, exited, kernel, user = (wintypes.FILETIME() for _ in range(4))
-        if not kernel32.GetProcessTimes(
-            handle,
-            ctypes.byref(created),
-            ctypes.byref(exited),
-            ctypes.byref(kernel),
-            ctypes.byref(user),
-        ):
-            return None
-    finally:
-        kernel32.CloseHandle(handle)
-    ticks = (created.dwHighDateTime << 32) | created.dwLowDateTime
-    # FILETIME counts 100 ns intervals since 1601-01-01 UTC.
-    return datetime(1601, 1, 1, tzinfo=UTC) + timedelta(microseconds=ticks // 10)
 
 
 def kill_browser(pid: int, *, force: bool) -> None:
