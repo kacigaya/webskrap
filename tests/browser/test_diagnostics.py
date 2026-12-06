@@ -58,7 +58,6 @@ def test_diagnose_reports_unset_overrides_as_none(monkeypatch: Any) -> None:
 
     assert set(report["environment"]) == set(diagnostics.ENVIRONMENT_VARIABLES)
     assert all(value is None for value in report["environment"].values())
-    # Unset means sandboxed, which is what the resolved value must show.
     assert report["chromium_sandbox"] is True
     assert report["chromium_sandbox_one_shot"] is True
     assert report["sessions_root_symlink"] is False

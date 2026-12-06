@@ -94,6 +94,34 @@ SessionProfileModeOption = Annotated[
         ),
     ),
 ]
+SolveCloudflareOption = Annotated[
+    bool,
+    typer.Option(
+        "--solve-cloudflare",
+        help="Click Cloudflare's Turnstile checkbox and wait up to 60 s for the real page.",
+    ),
+]
+SolveDatadomeOption = Annotated[
+    bool,
+    typer.Option(
+        "--solve-datadome",
+        help="Drag DataDome's slider CAPTCHA and wait up to 60 s for the real page.",
+    ),
+]
+SolvePerimeterxOption = Annotated[
+    bool,
+    typer.Option(
+        "--solve-perimeterx",
+        help="Hold HUMAN's Press & Hold button and wait up to 60 s for the real page.",
+    ),
+]
+SolveRecaptchaOption = Annotated[
+    bool,
+    typer.Option(
+        "--solve-recaptcha",
+        help="Click a reCAPTCHA v2 or hCaptcha checkbox on a blocked page; wait up to 60 s.",
+    ),
+]
 
 _ELEMENT_COMMAND_HELP = {
     "click": "Click an element.",
@@ -114,8 +142,6 @@ def _run(coroutine: Coroutine[Any, Any, T], output_format: OutputFormat) -> T:
     except (typer.Exit, typer.Abort, typer.BadParameter):
         raise
     except Exception as exc:
-        # Every failure, CDP or otherwise (an unwritable screenshot
-        # path, a dead session), leaves through the shared envelope.
         fail(exc, output_format)
 
 
@@ -148,6 +174,18 @@ def _emit_state(state: dict[str, Any], output_format: OutputFormat) -> None:
         stderr_console.print(
             f"[yellow]blocked:[/yellow] {blocked['provider']} {blocked['kind']}. {blocked['hint']}"
         )
+
+
+def _emit_action(
+    session: str,
+    action: Callable[[SessionPage], Awaitable[dict[str, Any]]],
+    output_format: OutputFormat,
+    *,
+    timeout_ms: float = DEFAULT_ACTION_TIMEOUT_MS,
+) -> None:
+    _emit_state(
+        _run_page_command(session, action, output_format, timeout_ms=timeout_ms), output_format
+    )
 
 
 @browser_app.command("open")
@@ -196,34 +234,10 @@ def open_command(
             "--decline-cookies", help="With a URL, click a cookie consent notice's reject control."
         ),
     ] = False,
-    solve_cloudflare: Annotated[
-        bool,
-        typer.Option(
-            "--solve-cloudflare",
-            help="Click Cloudflare's Turnstile checkbox and wait up to 60 s for the real page.",
-        ),
-    ] = False,
-    solve_datadome: Annotated[
-        bool,
-        typer.Option(
-            "--solve-datadome",
-            help="Drag DataDome's slider CAPTCHA and wait up to 60 s for the real page.",
-        ),
-    ] = False,
-    solve_perimeterx: Annotated[
-        bool,
-        typer.Option(
-            "--solve-perimeterx",
-            help="Hold HUMAN's Press & Hold button and wait up to 60 s for the real page.",
-        ),
-    ] = False,
-    solve_recaptcha: Annotated[
-        bool,
-        typer.Option(
-            "--solve-recaptcha",
-            help="Click a reCAPTCHA v2 or hCaptcha checkbox on a blocked page; wait up to 60 s.",
-        ),
-    ] = False,
+    solve_cloudflare: SolveCloudflareOption = False,
+    solve_datadome: SolveDatadomeOption = False,
+    solve_perimeterx: SolvePerimeterxOption = False,
+    solve_recaptcha: SolveRecaptchaOption = False,
     virtual_display: VirtualDisplayOption = False,
     gpu: GpuOption = GpuBackend.AUTO,
     profile_mode: SessionProfileModeOption = "native",
@@ -447,34 +461,10 @@ def goto_command(
         bool,
         typer.Option("--decline-cookies", help="Click a cookie consent notice's reject control."),
     ] = False,
-    solve_cloudflare: Annotated[
-        bool,
-        typer.Option(
-            "--solve-cloudflare",
-            help="Click Cloudflare's Turnstile checkbox and wait up to 60 s for the real page.",
-        ),
-    ] = False,
-    solve_datadome: Annotated[
-        bool,
-        typer.Option(
-            "--solve-datadome",
-            help="Drag DataDome's slider CAPTCHA and wait up to 60 s for the real page.",
-        ),
-    ] = False,
-    solve_perimeterx: Annotated[
-        bool,
-        typer.Option(
-            "--solve-perimeterx",
-            help="Hold HUMAN's Press & Hold button and wait up to 60 s for the real page.",
-        ),
-    ] = False,
-    solve_recaptcha: Annotated[
-        bool,
-        typer.Option(
-            "--solve-recaptcha",
-            help="Click a reCAPTCHA v2 or hCaptcha checkbox on a blocked page; wait up to 60 s.",
-        ),
-    ] = False,
+    solve_cloudflare: SolveCloudflareOption = False,
+    solve_datadome: SolveDatadomeOption = False,
+    solve_perimeterx: SolvePerimeterxOption = False,
+    solve_recaptcha: SolveRecaptchaOption = False,
     format: FormatOption = "human",
 ) -> None:
     """Navigate the current page.
@@ -510,13 +500,11 @@ def _navigation_command(name: str, help_text: str, method: str) -> None:
         format: FormatOption = "human",
     ) -> None:
         output_format = parse_output_format(format)
-
-        async def action(page: SessionPage) -> dict[str, Any]:
-            return await actions.history(page, method)
-
-        _emit_state(
-            _run_page_command(session, action, output_format, timeout_ms=timeout_ms),
+        _emit_action(
+            session,
+            lambda page: actions.history(page, method),
             output_format,
+            timeout_ms=timeout_ms,
         )
 
 
@@ -586,10 +574,7 @@ def _register_element_command(name: str, help_text: str) -> None:
             await actions.element_action(page, name, target, values)
             return await actions.page_state(page)
 
-        _emit_state(
-            _run_page_command(session, action, output_format, timeout_ms=timeout_ms),
-            output_format,
-        )
+        _emit_action(session, action, output_format, timeout_ms=timeout_ms)
 
 
 for _name in ELEMENT_ACTIONS:
@@ -604,13 +589,7 @@ def solve_captcha_command(
 ) -> None:
     """Click the page's reCAPTCHA v2 or hCaptcha checkbox like a person."""
     output_format = parse_output_format(format)
-
-    async def action(page: SessionPage) -> dict[str, Any]:
-        return await actions.solve_captcha(page)
-
-    _emit_state(
-        _run_page_command(session, action, output_format, timeout_ms=timeout_ms), output_format
-    )
+    _emit_action(session, actions.solve_captcha, output_format, timeout_ms=timeout_ms)
 
 
 @browser_app.command("press")
@@ -622,12 +601,11 @@ def press_command(
 ) -> None:
     """Press a key on the page."""
     output_format = parse_output_format(format)
-
-    async def action(page: SessionPage) -> dict[str, Any]:
-        return await actions.press(page, key)
-
-    _emit_state(
-        _run_page_command(session, action, output_format, timeout_ms=timeout_ms), output_format
+    _emit_action(
+        session,
+        lambda page: actions.press(page, key),
+        output_format,
+        timeout_ms=timeout_ms,
     )
 
 
@@ -824,14 +802,11 @@ def insert_text_command(
 ) -> None:
     """Insert literal text after focusing a control; use press for keys."""
     output_format = parse_output_format(format)
-    _emit_state(
-        _run_page_command(
-            session,
-            lambda page: actions.insert_text(page, text),
-            output_format,
-            timeout_ms=timeout_ms,
-        ),
+    _emit_action(
+        session,
+        lambda page: actions.insert_text(page, text),
         output_format,
+        timeout_ms=timeout_ms,
     )
 
 

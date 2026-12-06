@@ -632,37 +632,31 @@ async def open_session(
                 if virtual is not None
                 else {}
             )
-            helper = None
-            if credentials is not None:
-                try:
-                    helper = await start_proxy_auth(directory, port, credentials)
-                except BaseException:
-                    kill_browser(pid, force=True)
-                    _stop_display(display_state)
-                    raise
-            state = {
-                "pid": pid,
-                "port": port,
-                "headless": headless,
-                # Recorded so `browser list` can show which running sessions gave
-                # up renderer isolation; a reused session keeps its launch value.
-                "chromium_sandbox": sandboxed,
-                # Recorded so a later open can refuse to reuse this browser for
-                # a different proxy. Never holds credentials; those are refused.
-                "proxy_server": proxy_server,
-                # The helper that answers the proxy; it holds the credentials.
-                "proxy_auth_pid": helper,
-                "fake_media_devices": fake_media_devices,
-                "webrtc_ip_handling_policy": SessionConfig(
-                    proxy=ProxyConfig(server=proxy_server) if proxy_server else None,
-                    webrtc_ip_handling_policy=webrtc_ip_handling_policy,
-                ).effective_webrtc_ip_handling_policy(),
-                **launch,
-                "gpu": str(launch_gpu),
-                **display_state,
-                "created_at": datetime.now(UTC).isoformat(timespec="seconds"),
-            }
             try:
+                helper = (
+                    await start_proxy_auth(directory, port, credentials)
+                    if credentials is not None
+                    else None
+                )
+                state = {
+                    "pid": pid,
+                    "port": port,
+                    "headless": headless,
+                    # Recorded so `browser list` can show which running sessions gave
+                    # up renderer isolation; a reused session keeps its launch value.
+                    "chromium_sandbox": sandboxed,
+                    # Recorded so a later open can refuse to reuse this browser for
+                    # a different proxy. Never holds credentials; those are refused.
+                    "proxy_server": proxy_server,
+                    # The helper that answers the proxy; it holds the credentials.
+                    "proxy_auth_pid": helper,
+                    "fake_media_devices": fake_media_devices,
+                    "webrtc_ip_handling_policy": config.effective_webrtc_ip_handling_policy(),
+                    **launch,
+                    "gpu": str(launch_gpu),
+                    **display_state,
+                    "created_at": datetime.now(UTC).isoformat(timespec="seconds"),
+                }
                 write_state(directory, state)
             except BaseException:
                 # Without a state file the running browser would be unreachable

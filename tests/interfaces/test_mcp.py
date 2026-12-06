@@ -3,12 +3,15 @@ from __future__ import annotations
 import asyncio
 import inspect
 import json
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
+from fake_client import FakeClient
 
 from webskrap.browser import browser_session, diagnostics
 from webskrap.config.models import GpuBackend, SessionConfig
@@ -18,57 +21,13 @@ from webskrap.driver.launch import CDPBrowser
 from webskrap.errors import RECOVERY_HINTS, ErrorCode, WebSkrapError
 from webskrap.interfaces import mcp_browser, mcp_server
 from webskrap.scraping.fetch_runtime import FetchRuntime
-from webskrap.scraping.results import FetchResult, Link, SearchHit, SearchResult
+from webskrap.scraping.results import FetchResult, Link, SearchResult
 from webskrap.scraping.session import WebSkrapSession
 from webskrap.security.paths import MCP_PROFILE_DIR_ENV, OUTPUT_DIR_ENV
 
 
-class _FakeClient:
+class _FakeClient(FakeClient):
     calls: list[dict[str, Any]] = []
-
-    async def __aenter__(self) -> _FakeClient:
-        return self
-
-    async def __aexit__(
-        self,
-        _exc_type: object,
-        _exc: object,
-        _traceback: object,
-    ) -> None:
-        return None
-
-    async def fetch(self, url: str, **kwargs: Any) -> FetchResult:
-        self.calls.append({"url": url, **kwargs})
-        text = "Readable body" if kwargs.get("text_only") else "<html>abcdef</html>"
-        return FetchResult(
-            url=url,
-            final_url=f"{url}/final",
-            status=200,
-            ok=True,
-            headers={"content-type": "text/html"},
-            text=text,
-            title="Example",
-            cookies=[],
-            timings={"elapsed_ms": 12.34},
-        )
-
-    async def search(self, query: str, **kwargs: Any) -> SearchResult:
-        self.calls.append({"query": query, **kwargs})
-        hits = [
-            SearchHit(title="Example Domain", url="https://example.com/", snippet="Illustrative."),
-            SearchHit(title="IANA", url="https://www.iana.org/help/example-domains"),
-        ]
-        return SearchResult(
-            query=query,
-            engine=kwargs["engine"],
-            url="https://www.bing.com/search?q=example+domain",
-            final_url="https://www.bing.com/search?q=example+domain",
-            status=200,
-            ok=True,
-            hits=hits[: kwargs["max_results"]],
-            hits_total=len(hits),
-            timings={"elapsed_ms": 12.34},
-        )
 
 
 def _fake_client(monkeypatch: Any) -> None:
@@ -661,7 +620,6 @@ def test_tools_that_can_lose_data_or_submit_forms_are_marked_destructive() -> No
     assert annotations["browser_interact"].destructive_hint is True
     assert annotations["browser_press"].destructive_hint is True
     assert annotations["browser_solve_captcha"].destructive_hint is True
-    # Listing sessions must not look like closing one.
     assert annotations["browser_list"].destructive_hint is False
 
 
@@ -1111,12 +1069,17 @@ def test_tools_fall_back_to_chromium_when_chrome_is_missing(monkeypatch: Any, to
     assert _ChromeMissingClient.attempts == ["chrome", "msedge", "chromium", "chromium"]
 
 
-async def test_warm_session_survives_the_channel_fallback(monkeypatch: Any) -> None:
+@asynccontextmanager
+async def _fallback_fetch(
+    monkeypatch: pytest.MonkeyPatch, *, concurrent: bool = False
+) -> AsyncIterator[tuple[dict[str, Any], list[str | None]]]:
     runtime = FetchRuntime()
     launched: list[str | None] = []
 
     async def create(name, config, profile):
         launched.append(config.channel)
+        if concurrent:
+            await asyncio.sleep(0)
         if config.channel != "chromium":
             raise RuntimeError(f"Chromium distribution '{config.channel}' is not found at /opt/x")
         browser = MagicMock(spec=CDPBrowser)
@@ -1139,49 +1102,27 @@ async def test_warm_session_survives_the_channel_fallback(monkeypatch: Any) -> N
         "ctx": ctx,
     }
 
-    assert await mcp_server._run_fetch("https://example.com", **options) == "page"
-    # Same requested config again: must reuse the session, not report changed options.
-    assert await mcp_server._run_fetch("https://example.com", **options) == "page"
-    assert launched == ["chrome", "msedge", "chromium"]
-    await runtime.close()
+    try:
+        yield options, launched
+    finally:
+        await runtime.close()
+
+
+async def test_warm_session_survives_the_channel_fallback(monkeypatch: Any) -> None:
+    async with _fallback_fetch(monkeypatch) as (options, launched):
+        assert await mcp_server._run_fetch("https://example.com", **options) == "page"
+        assert await mcp_server._run_fetch("https://example.com", **options) == "page"
+        assert launched == ["chrome", "msedge", "chromium"]
 
 
 async def test_concurrent_first_calls_on_one_session_share_the_fallback(monkeypatch: Any) -> None:
-    runtime = FetchRuntime()
-    launched: list[str | None] = []
+    async with _fallback_fetch(monkeypatch, concurrent=True) as (options, launched):
+        results = await asyncio.gather(
+            *(mcp_server._run_fetch("https://example.com", **options) for _ in range(3))
+        )
 
-    async def create(name, config, profile):
-        launched.append(config.channel)
-        await asyncio.sleep(0)
-        if config.channel != "chromium":
-            raise RuntimeError(f"Chromium distribution '{config.channel}' is not found at /opt/x")
-        browser = MagicMock(spec=CDPBrowser)
-        browser.close = AsyncMock()
-        browser.connection = SimpleNamespace(send=AsyncMock(return_value={"browserContextId": "1"}))
-        return WebSkrapSession(name=name, config=config, profile=profile, browser=browser)
-
-    monkeypatch.setattr(runtime.client, "_create_session", create)
-    monkeypatch.setattr(WebSkrapSession, "fetch", AsyncMock(return_value="page"))
-    ctx = SimpleNamespace(request_context=SimpleNamespace(lifespan_context=runtime))
-    options: dict[str, Any] = {
-        "config": SessionConfig(channel="chrome"),
-        "profile": list_profiles()[0],
-        "wait_until": "domcontentloaded",
-        "timeout_ms": 1000,
-        "text_only": True,
-        "include_links": False,
-        "max_links": 0,
-        "session": "crawl",
-        "ctx": ctx,
-    }
-
-    results = await asyncio.gather(
-        *(mcp_server._run_fetch("https://example.com", **options) for _ in range(3))
-    )
-
-    assert results == ["page", "page", "page"]
-    assert launched == ["chrome", "msedge", "chromium"]
-    await runtime.close()
+        assert results == ["page", "page", "page"]
+        assert launched == ["chrome", "msedge", "chromium"]
 
 
 def test_browser_tabs_validates_the_url_and_passes_through(monkeypatch: Any) -> None:

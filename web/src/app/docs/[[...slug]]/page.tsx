@@ -1,12 +1,7 @@
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { getDoc, getDocSlugs } from "@/lib/docs";
-import {
-  canonicalUrl,
-  DEFAULT_DESCRIPTION,
-  SITE_NAME,
-  SOCIAL_IMAGE_URL,
-} from "@/lib/seo";
+import { canonicalUrl, DEFAULT_DESCRIPTION, pageMetadata } from "@/lib/seo";
 import { CodeCopy } from "@/components/code-copy";
 import { DocsPager } from "@/components/docs-pager";
 import { DocsToc } from "@/components/docs-toc";
@@ -25,37 +20,7 @@ export async function generateMetadata(props: DocPageProps): Promise<Metadata> {
   const { slug = [] } = await props.params;
   const doc = await getDoc(slug);
   const path = slug.length ? `/docs/${slug.join("/")}/` : "/docs/";
-  const title = doc ? doc.title : "WebSkrap Docs";
-  const description = doc?.description ?? DEFAULT_DESCRIPTION;
-
-  return {
-    title,
-    description,
-    alternates: {
-      canonical: canonicalUrl(path),
-    },
-    openGraph: {
-      type: "article",
-      url: canonicalUrl(path),
-      title: `${title} | ${SITE_NAME}`,
-      description,
-      siteName: SITE_NAME,
-      images: [
-        {
-          url: SOCIAL_IMAGE_URL,
-          width: 1200,
-          height: 630,
-          alt: "WebSkrap documentation",
-        },
-      ],
-    },
-    twitter: {
-      card: "summary_large_image",
-      title: `${title} | ${SITE_NAME}`,
-      description,
-      images: [SOCIAL_IMAGE_URL],
-    },
-  };
+  return pageMetadata(path, doc ? doc.title : "WebSkrap Docs", doc?.description ?? DEFAULT_DESCRIPTION);
 }
 
 export default async function DocPage(props: DocPageProps) {

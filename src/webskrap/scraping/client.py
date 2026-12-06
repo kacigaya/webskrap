@@ -268,22 +268,20 @@ class WebSkrapClient:
         if not targets:
             return []
         async with self._temporary_session("batch", config=config, profile=profile) as session:
-            results = []
-            for url in targets:
-                results.append(
-                    await session.fetch(
-                        url,
-                        wait_until=wait_until,
-                        screenshot=screenshot,
-                        timeout_ms=timeout_ms,
-                        text_only=text_only,
-                        include_links=include_links,
-                        max_links=max_links,
-                        decline_cookies=decline_cookies,
-                        ready_selector=ready_selector,
-                    )
+            return [
+                await session.fetch(
+                    url,
+                    wait_until=wait_until,
+                    screenshot=screenshot,
+                    timeout_ms=timeout_ms,
+                    text_only=text_only,
+                    include_links=include_links,
+                    max_links=max_links,
+                    decline_cookies=decline_cookies,
+                    ready_selector=ready_selector,
                 )
-            return results
+                for url in targets
+            ]
 
     async def search(
         self,
@@ -403,7 +401,6 @@ class WebSkrapClient:
             try:
                 session = await asyncio.shield(task)
             except Exception:
-                # Failed launches leave no browser to release.
                 return False
         else:
             session = self._sessions.get(name)
@@ -426,7 +423,6 @@ class WebSkrapClient:
             env = config.browser_env(profile)
         except ValueError as exc:
             raise WebSkrapError(str(exc), code=ErrorCode.USAGE) from exc
-        # A persistent profile already carries its own state.
         state = None
         if config.storage_state is not None and config.user_data_dir is None:
             state = cdp_setup.load_storage_state(config.storage_state)

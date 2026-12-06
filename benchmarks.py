@@ -52,8 +52,6 @@ from webskrap.browser.browser_session import sandbox_enabled
 from webskrap.config.profiles import get_profile
 from webskrap.scraping.fetch_runtime import FetchRuntime
 
-# Tunables
-
 ASSET_DELAY_S = 0.015  # simulated per-resource latency
 N_IMAGES = 40
 N_STYLES = 8
@@ -63,7 +61,6 @@ REPEAT = 20  # navigations averaged per benchmark
 EVALUATE_POLLS = 100  # evaluates per polling batch, 10 s of 100 ms polls
 CONCURRENCY = 8  # pages for the concurrency benchmark
 
-# Synthetic target page
 
 _PIXEL_PNG = bytes.fromhex(
     "89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4"
@@ -132,9 +129,6 @@ class LocalServer:
         self._httpd.shutdown()
         self._thread.join(timeout=5)
         self._httpd.server_close()
-
-
-# Benchmark harness
 
 
 def benchmark(func):

@@ -12,7 +12,6 @@ import { cn } from "@/lib/utils";
 const DOCS_URL = "/docs";
 const GITHUB_URL = "https://github.com/kacigaya/webskrap";
 
-// Lucide's menu and x as icon data, so morphicons can morph between them.
 const MENU_ICON: IconNode = [
   ["path", { d: "M4 5h16" }],
   ["path", { d: "M4 12h16" }],
@@ -23,7 +22,6 @@ const CLOSE_ICON: IconNode = [
   ["path", { d: "m6 6 12 12" }],
 ];
 
-// mobileMenu: content shown below md inside the bar, behind a menu toggle.
 export function SiteHeader({
   mobileMenu,
   showDocsLink = true,
@@ -35,7 +33,6 @@ export function SiteHeader({
   const bar = useRef<HTMLDivElement>(null);
   const toggle = useRef<HTMLButtonElement>(null);
 
-  // Escape closes and returns focus to the toggle; a press outside the bar closes.
   useEffect(() => {
     if (!menuOpen) return;
     const onKeyDown = (event: KeyboardEvent) => {
@@ -106,8 +103,6 @@ export function SiteHeader({
           </nav>
         </div>
         {mobileMenu && (
-          // Same motion as binje's mobile menu: the bar grows to hold the menu,
-          // the panel fades in, and each link fades and slides down into place.
           <div
             id="mobile-menu"
             inert={!menuOpen}

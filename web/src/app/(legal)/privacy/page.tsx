@@ -1,24 +1,14 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { LEGAL_UPDATED } from "../updated";
+import { pageMetadata } from "@/lib/seo";
 
-export const metadata: Metadata = {
-  title: "Privacy policy",
-  description: "How WebSkrap handles data, hosting requests, and your privacy.",
-  alternates: { canonical: "https://kacigaya.github.io/webskrap/privacy/" },
-  openGraph: {
-    title: "Privacy policy | WebSkrap",
-    description:
-      "How WebSkrap handles data, hosting requests, and your privacy.",
-    type: "website",
-  },
-  twitter: {
-    card: "summary",
-    title: "Privacy policy | WebSkrap",
-    description:
-      "How WebSkrap handles data, hosting requests, and your privacy.",
-  },
-};
+export const metadata: Metadata = pageMetadata(
+  "/privacy/",
+  "Privacy policy",
+  "How WebSkrap handles data, hosting requests, and your privacy.",
+  "website",
+);
 
 export default function PolicyPage() {
   return (

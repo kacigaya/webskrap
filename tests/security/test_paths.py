@@ -128,7 +128,6 @@ def test_resolve_does_not_create_directories_outside_root(tmp_path: Path) -> Non
 
 def test_resolve_reports_unwritable_directories(tmp_path: Path) -> None:
     root = tmp_path / "out"
-    # A file where the output directory must go: mkdir cannot succeed.
     root.parent.mkdir(parents=True, exist_ok=True)
     root.write_text("not a directory", encoding="utf-8")
 

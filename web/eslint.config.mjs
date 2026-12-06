@@ -11,9 +11,7 @@ const eslintConfig = defineConfig([
       : config,
   ),
   ...nextTs,
-  // Override default ignores of eslint-config-next.
   globalIgnores([
-    // Default ignores of eslint-config-next:
     ".next/**",
     "out/**",
     "build/**",

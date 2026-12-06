@@ -53,7 +53,6 @@ export const NAV: NavSection[] = [
 // Nav hrefs served by a dedicated React route, not the markdown catch-all.
 const CUSTOM_ROUTES = new Set(["/docs/benchmarks"]);
 
-// Every markdown doc slug derived from the nav (["/docs"] -> []).
 export function getDocSlugs(): string[][] {
   return NAV.flatMap((section) =>
     section.items

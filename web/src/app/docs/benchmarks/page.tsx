@@ -10,43 +10,12 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
-import {
-  canonicalUrl,
-  SITE_NAME,
-  SOCIAL_IMAGE_URL,
-} from "@/lib/seo";
+import { pageMetadata } from "@/lib/seo";
 
 const DESCRIPTION =
   "WebSkrap stealth comparisons and repeatable browser automation performance benchmarks for resource routing, session reuse, and concurrent fetching.";
 
-export const metadata: Metadata = {
-  title: "Benchmarks",
-  description: DESCRIPTION,
-  alternates: {
-    canonical: canonicalUrl("/docs/benchmarks/"),
-  },
-  openGraph: {
-    type: "article",
-    url: canonicalUrl("/docs/benchmarks/"),
-    title: `Benchmarks | ${SITE_NAME}`,
-    description: DESCRIPTION,
-    siteName: SITE_NAME,
-    images: [
-      {
-        url: SOCIAL_IMAGE_URL,
-        width: 1200,
-        height: 630,
-        alt: "WebSkrap documentation",
-      },
-    ],
-  },
-  twitter: {
-    card: "summary_large_image",
-    title: `Benchmarks | ${SITE_NAME}`,
-    description: DESCRIPTION,
-    images: [SOCIAL_IMAGE_URL],
-  },
-};
+export const metadata: Metadata = pageMetadata("/docs/benchmarks/", "Benchmarks", DESCRIPTION);
 
 // Map a status string to a badge variant by keyword. ponytail: keyword match, add cases if new statuses appear.
 function statusVariant(value: string): BadgeProps["variant"] {
@@ -347,15 +316,11 @@ export default function BenchmarksPage() {
               {DETECTION_ROWS.map((row) => (
                 <TableRow key={row.service}>
                   <TableCell className="font-medium">{row.service}</TableCell>
-                  <TableCell>
-                    <Badge variant={statusVariant(row.stock)}>{row.stock}</Badge>
-                  </TableCell>
-                  <TableCell>
-                    <Badge variant={statusVariant(row.cloak)}>{row.cloak}</Badge>
-                  </TableCell>
-                  <TableCell>
-                    <Badge variant={statusVariant(row.webskrap)}>{row.webskrap}</Badge>
-                  </TableCell>
+                  {(["stock", "cloak", "webskrap"] as const).map((browser) => (
+                    <TableCell key={browser}>
+                      <Badge variant={statusVariant(row[browser])}>{row[browser]}</Badge>
+                    </TableCell>
+                  ))}
                   <TableCell className="text-muted-foreground">
                     {row.notes}
                   </TableCell>

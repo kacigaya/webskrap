@@ -1,6 +1,7 @@
 """CoreGraphics display lifecycle with a fake native runtime."""
 
 from contextlib import nullcontext
+from ctypes import CFUNCTYPE, POINTER, c_bool, c_char_p, c_int32, c_uint32, c_void_p
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
@@ -11,6 +12,42 @@ from webskrap.errors import WebSkrapError
 
 _CREATE = _macos._create
 _ARRANGE = _macos._arrange
+
+
+def test_runtime_binds_native_pointer_and_struct_signatures(monkeypatch):
+    libraries = {
+        path: Mock()
+        for path in (
+            _macos.OBJC_PATH,
+            _macos.SYSTEM_PATH,
+            _macos.CORE_GRAPHICS_PATH,
+            _macos.CORE_FOUNDATION_PATH,
+            _macos.FOUNDATION_PATH,
+        )
+    }
+    libraries[_macos.OBJC_PATH].objc_msgSend = CFUNCTYPE(None)(lambda: None)
+    monkeypatch.setattr(_macos.ctypes, "CDLL", libraries.__getitem__)
+    monkeypatch.setattr(c_void_p, "in_dll", lambda *_: c_void_p(42))
+
+    native = _macos._Runtime()
+
+    assert native.objc.objc_getClass.restype is c_void_p
+    assert native.objc.objc_getClass.argtypes == (c_char_p,)
+    assert native.cg.CGDisplayBounds.restype is _macos.CGRect
+    assert native.cg.CGDisplayBounds.argtypes == (c_uint32,)
+    assert native.cg.CGGetOnlineDisplayList.restype is c_int32
+    assert native.cg.CGGetOnlineDisplayList.argtypes == (
+        c_uint32,
+        POINTER(c_uint32),
+        POINTER(c_uint32),
+    )
+    assert native.cf.CFPreferencesGetAppBooleanValue.restype is c_bool
+    assert native.cf.CFPreferencesGetAppBooleanValue.argtypes == (
+        c_void_p,
+        c_void_p,
+        POINTER(c_bool),
+    )
+    assert native.default_mode == 42
 
 
 @pytest.fixture
@@ -128,7 +165,6 @@ def test_arrangement_moves_an_overlapping_display_right_in_logical_points(runtim
     state = {"virtual": virtual}
 
     def complete(*_):
-        # WindowServer applies the move, then tells every app, this one included.
         state["virtual"] = moved
         callback = runtime.cg.CGDisplayRegisterReconfigurationCallback.call_args.args[0]
         callback(42, _macos._BEGIN_CONFIGURATION_FLAG | _macos._MOVED_FLAG, None)

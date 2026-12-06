@@ -115,7 +115,6 @@ def test_user_agent_metadata_brands_follow_chromium_grease(
         "64",
         False,
     )
-    # The running browser's version is used only when its major version matches.
     assert metadata["fullVersion"] == f"{major}.0.0.0"
 
 
@@ -344,7 +343,6 @@ def test_user_launch_args_override_simulated_screen() -> None:
     args = config.browser_args()
 
     assert [arg for arg in args if arg.startswith("--window-size")] == ["--window-size=800,600"]
-    # untouched flags still applied
     assert any(arg.startswith("--screen-info={1920x1080") for arg in args)
 
 

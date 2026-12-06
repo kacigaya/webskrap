@@ -14,7 +14,6 @@ from time import monotonic
 from typing import Any, TypeVar
 
 from webskrap.browser import actions, browser_session, live_view
-from webskrap.browser.browser_session import SessionPage
 from webskrap.config.models import GpuBackend
 from webskrap.config.parsing import (
     parse_element_state,
@@ -32,6 +31,7 @@ from webskrap.interfaces.mcp_support import (
     ImageContent,
     MCPServer,
     TextContent,
+    ToolAnnotations,
     _hints,
     _tool_errors,
 )
@@ -108,7 +108,7 @@ async def reap_idle_sessions(idle_s: float) -> None:
 
 async def _browser_action(
     session: str,
-    action: Callable[[SessionPage], Awaitable[T]],
+    action: Callable[[CDPPage], Awaitable[T]],
     timeout_ms: float,
 ) -> T:
     """Run a page action, reporting failures as code-tagged one-liners."""
@@ -463,7 +463,7 @@ async def browser_interact(
     with _tool_errors():
         actions.element_arguments(action, resolved_values)
 
-    async def run(page: SessionPage) -> dict[str, Any]:
+    async def run(page: CDPPage) -> dict[str, Any]:
         await actions.element_action(page, action, target, resolved_values)
         return await actions.page_state(page)
 
@@ -485,11 +485,7 @@ async def browser_solve_captcha(
         session: Browser session name.
         timeout_ms: Action timeout in milliseconds.
     """
-
-    async def run(page: SessionPage) -> dict[str, Any]:
-        return await actions.solve_captcha(page)
-
-    return await _browser_action(session, run, timeout_ms)
+    return await _browser_action(session, actions.solve_captcha, timeout_ms)
 
 
 async def browser_press(
@@ -504,11 +500,7 @@ async def browser_press(
         session: Browser session name.
         timeout_ms: Action timeout in milliseconds.
     """
-
-    async def run(page: SessionPage) -> dict[str, Any]:
-        return await actions.press(page, key)
-
-    return await _browser_action(session, run, timeout_ms)
+    return await _browser_action(session, lambda page: actions.press(page, key), timeout_ms)
 
 
 async def browser_wait_for(
@@ -583,14 +575,13 @@ async def browser_screenshot(
     # and outside `run` so no page action happens for a path that is refused.
     with _tool_errors():
         if target is not None and full_page:
-            msg = "pass either a target or full_page, not both"
-            raise WebSkrapError(msg, code=ErrorCode.USAGE)
+            raise WebSkrapError("pass either a target or full_page, not both", code=ErrorCode.USAGE)
         destination = resolve_output_path(path)
-
-    async def run(page: SessionPage) -> dict[str, Any]:
-        return await actions.screenshot(page, destination, full_page=full_page, target=target)
-
-    return await _browser_action(session, run, actions.DEFAULT_ACTION_TIMEOUT_MS)
+    return await _browser_action(
+        session,
+        lambda page: actions.screenshot(page, destination, full_page=full_page, target=target),
+        actions.DEFAULT_ACTION_TIMEOUT_MS,
+    )
 
 
 async def close_viewers() -> None:
@@ -682,31 +673,17 @@ async def browser_mouse(
         button: left, middle, or right; click, dblclick, and drag only.
         timeout_ms: Action timeout in milliseconds.
     """
+    opts: dict[str, Any] = {
+        "end_x": end_x,
+        "end_y": end_y,
+        "delta_x": delta_x,
+        "delta_y": delta_y,
+        "button": button,
+    }
     with _tool_errors():
-        actions.validate_mouse(
-            action,
-            x,
-            y,
-            end_x=end_x,
-            end_y=end_y,
-            delta_x=delta_x,
-            delta_y=delta_y,
-            button=button,
-        )
+        actions.validate_mouse(action, x, y, **opts)
     return await _browser_action(
-        session,
-        lambda page: actions.mouse_action(
-            page,
-            action,
-            x,
-            y,
-            end_x=end_x,
-            end_y=end_y,
-            delta_x=delta_x,
-            delta_y=delta_y,
-            button=button,
-        ),
-        timeout_ms,
+        session, lambda page: actions.mouse_action(page, action, x, y, **opts), timeout_ms
     )
 
 
@@ -756,18 +733,17 @@ async def browser_eval(
     """
     with _tool_errors():
         if os.environ.get(EVAL_ENV, "").strip().lower() in ("0", "false", "no", "off"):
-            msg = (
+            raise WebSkrapError(
                 f"browser_eval is disabled: {EVAL_ENV}=0 is set. "
-                "Use browser_snapshot, browser_interact or browser_wait_for."
+                "Use browser_snapshot, browser_interact or browser_wait_for.",
+                code=ErrorCode.USAGE,
             )
-            raise WebSkrapError(msg, code=ErrorCode.USAGE)
         if len(expression) > MAX_EVAL_CHARS:
-            msg = (
-                f"expression is {len(expression)} characters: "
-                f"keep it under {MAX_EVAL_CHARS}. Return the value you want "
-                "rather than a whole document."
+            raise WebSkrapError(
+                f"expression is {len(expression)} characters: keep it under {MAX_EVAL_CHARS}. "
+                "Return the value you want rather than a whole document.",
+                code=ErrorCode.USAGE,
             )
-            raise WebSkrapError(msg, code=ErrorCode.USAGE)
     logger.info("browser_eval session=%s len=%d", session, len(expression))
     logger.debug("browser_eval session=%s expression=%s", session, expression)
     result = await _browser_action(
@@ -807,69 +783,34 @@ async def browser_list() -> dict[str, Any]:
         return {"sessions": browser_session.list_sessions()}
 
 
+_READ = _hints(read_only=True)
+_NAV = _hints(read_only=False, open_world=True)
+_MUT_WEB = _hints(read_only=False, destructive=True, open_world=True)
+_OPEN = _hints(read_only=False, idempotent=True, open_world=True)
+_CLOSE = _hints(read_only=False, destructive=True, idempotent=True)
+_BROWSER_TOOLS: tuple[tuple[Callable[..., Awaitable[object]], str, ToolAnnotations], ...] = (
+    (browser_open, "Open a browser session", _OPEN),
+    (browser_tabs, "Manage browser tabs", _NAV),
+    (browser_goto, "Navigate the page", _NAV),
+    (browser_snapshot, "Snapshot the page", _READ),
+    (browser_find, "Find accessible elements", _READ),
+    (browser_text, "Read page text", _READ),
+    (browser_interact, "Interact with an element", _MUT_WEB),
+    (browser_solve_captcha, "Tick a CAPTCHA checkbox", _MUT_WEB),
+    (browser_press, "Press a key", _MUT_WEB),
+    (browser_wait_for, "Wait for a page condition", _READ),
+    (browser_screenshot, "Screenshot the page", _hints(read_only=False, idempotent=True)),
+    (browser_watch, "Watch the browser live", _hints(read_only=False)),
+    (browser_view, "See the browser viewport", _READ),
+    (browser_mouse, "Use the mouse in the viewport", _MUT_WEB),
+    (browser_insert_text, "Insert text into the focused control", _MUT_WEB),
+    (browser_eval, "Evaluate JavaScript", _MUT_WEB),
+    (browser_close, "Close a browser session", _CLOSE),
+    (browser_list, "List browser sessions", _READ),
+)
+
+
 def register_browser_tools(mcp: MCPServer) -> None:
     """Register the browser tools in their published order."""
-    mcp.add_tool(
-        browser_open,
-        title="Open a browser session",
-        annotations=_hints(read_only=False, idempotent=True, open_world=True),
-    )
-    mcp.add_tool(
-        browser_tabs,
-        title="Manage browser tabs",
-        annotations=_hints(read_only=False, open_world=True),
-    )
-    mcp.add_tool(
-        browser_goto,
-        title="Navigate the page",
-        annotations=_hints(read_only=False, open_world=True),
-    )
-    mcp.add_tool(browser_snapshot, title="Snapshot the page", annotations=_hints(read_only=True))
-    mcp.add_tool(browser_find, title="Find accessible elements", annotations=_hints(read_only=True))
-    mcp.add_tool(browser_text, title="Read page text", annotations=_hints(read_only=True))
-    mcp.add_tool(
-        browser_interact,
-        title="Interact with an element",
-        annotations=_hints(read_only=False, destructive=True, open_world=True),
-    )
-    mcp.add_tool(
-        browser_solve_captcha,
-        title="Tick a CAPTCHA checkbox",
-        annotations=_hints(read_only=False, destructive=True, open_world=True),
-    )
-    mcp.add_tool(
-        browser_press,
-        title="Press a key",
-        annotations=_hints(read_only=False, destructive=True, open_world=True),
-    )
-    mcp.add_tool(
-        browser_wait_for, title="Wait for a page condition", annotations=_hints(read_only=True)
-    )
-    mcp.add_tool(
-        browser_screenshot,
-        title="Screenshot the page",
-        annotations=_hints(read_only=False, idempotent=True),
-    )
-    mcp.add_tool(browser_watch, title="Watch the browser live", annotations=_hints(read_only=False))
-    mcp.add_tool(browser_view, title="See the browser viewport", annotations=_hints(read_only=True))
-    mcp.add_tool(
-        browser_mouse,
-        title="Use the mouse in the viewport",
-        annotations=_hints(read_only=False, destructive=True, open_world=True),
-    )
-    mcp.add_tool(
-        browser_insert_text,
-        title="Insert text into the focused control",
-        annotations=_hints(read_only=False, destructive=True, open_world=True),
-    )
-    mcp.add_tool(
-        browser_eval,
-        title="Evaluate JavaScript",
-        annotations=_hints(read_only=False, destructive=True, open_world=True),
-    )
-    mcp.add_tool(
-        browser_close,
-        title="Close a browser session",
-        annotations=_hints(read_only=False, destructive=True, idempotent=True),
-    )
-    mcp.add_tool(browser_list, title="List browser sessions", annotations=_hints(read_only=True))
+    for fn, title, hints in _BROWSER_TOOLS:
+        mcp.add_tool(fn, title=title, annotations=hints.model_copy())

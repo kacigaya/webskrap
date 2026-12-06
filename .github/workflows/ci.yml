@@ -11,7 +11,6 @@ permissions:
   contents: read
 
 jobs:
-  # Static analysis and packaging do not vary by interpreter, so they run once.
   checks:
     runs-on: ubuntu-26.04
     steps:
@@ -20,35 +19,29 @@ jobs:
       - uses: astral-sh/setup-uv@v10.4.0
         with:
           enable-cache: true
-      - name: Lint
-        run: uv run --extra dev ruff check .
-      - name: Format
-        run: uv run --extra dev ruff format --check .
-      - name: Type check
-        run: uvx --from pyright==1.1.411 pyright --pythonpath .venv/bin/python src/webskrap
+      - name: Lint and format
+        run: |
+          uv run --extra dev ruff check .
+          uv run --extra dev ruff format --check .
       # Platform branches (msvcrt, ctypes.WinDLL) are only checked when pyright
       # targets that platform, so check the other two as well.
-      - name: Type check (Windows, macOS)
+      - name: Type check (Linux, Windows, macOS)
         run: |
-          uvx --from pyright==1.1.411 pyright --pythonplatform Windows --pythonpath .venv/bin/python src/webskrap
-          uvx --from pyright==1.1.411 pyright --pythonplatform Darwin --pythonpath .venv/bin/python src/webskrap
+          for platform in Linux Windows Darwin; do
+            uvx --from pyright==1.1.411 pyright --pythonplatform "$platform" --pythonpath .venv/bin/python src/webskrap
+          done
       - name: Security scan
         # Ruff's S rules already run above. Bandit is a second, independent
         # implementation and reads the `# nosec` markers Ruff ignores.
         run: uv run --extra dev bandit -c pyproject.toml -q -r src/
       - name: Audit dependencies
         run: uv run --extra dev --with pip-audit==2.9.0 pip-audit --skip-editable
-      - name: Prepare package output
-        run: echo "PACKAGE_DIR=$(mktemp -d .package-dist.XXXXXX)" >> "$GITHUB_ENV"
-      - name: Build
-        run: uv build --out-dir "$PACKAGE_DIR"
-      - name: Check package metadata
-        run: uv run --with twine twine check "$PACKAGE_DIR"/*
+      - name: Build and check package metadata
+        run: |
+          package_dir=$(mktemp -d .package-dist.XXXXXX)
+          uv build --out-dir "$package_dir"
+          uv run --with twine twine check "$package_dir"/*
 
-  # Requirement 1: the package works on every advertised Python version and
-  # operating system. Linux runs every version; Windows and macOS run one,
-  # because their failures come from the OS, not the interpreter.
-  # Browsers are not installed here; the browser job below covers those paths.
   test:
     runs-on: ${{ matrix.os }}
     strategy:
@@ -67,12 +60,10 @@ jobs:
         with:
           enable-cache: true
           python-version: ${{ matrix.python-version }}
-      # Keep third-party live tests opt-in; local browser tests run below.
       - name: Test
         env:
           COVERAGE_FILE: .coverage.unit.${{ matrix.python-version }}
-        run: uv run --extra dev pytest -q -m "not browser and not live" --cov
-      # The coverage gate reads Linux runs only, so the bar stays comparable.
+        run: uv run --extra dev pytest -q -m "not browser and not live" ${{ runner.os == 'Linux' && '--cov' || '' }}
       - if: runner.os == 'Linux'
         uses: actions/upload-artifact@v7
         with:
@@ -102,15 +93,11 @@ jobs:
       - name: Test
         env:
           COVERAGE_FILE: .coverage.browser
-        run: uv run --extra dev pytest -q -m "browser and not live" --cov
-      - name: Cloudflare Turnstile official test sitekey
+        run: uv run --extra dev pytest -q -m "browser and not live" ${{ runner.os == 'Linux' && '--cov' || '' }}
+      - name: Official Turnstile, reCAPTCHA, and hCaptcha test keys
         env:
           WEBSKRAP_LIVE: "1"
-        run: uv run --extra dev pytest -q tests/live/test_turnstile_live.py
-      - name: reCAPTCHA and hCaptcha official test keys
-        env:
-          WEBSKRAP_LIVE: "1"
-        run: uv run --extra dev pytest -q tests/live/test_recaptcha_live.py
+        run: uv run --extra dev pytest -q tests/live/test_turnstile_live.py tests/live/test_recaptcha_live.py
       - if: runner.os == 'Linux'
         uses: actions/upload-artifact@v7
         with:
@@ -120,9 +107,6 @@ jobs:
           retention-days: 1
           if-no-files-found: error
 
-  # Requirement 2: the whole library stays above the coverage bar. This is the
-  # canonical gate. It needs every test job, so a failed or skipped test job
-  # fails this one too and the bar cannot be met by a partial run.
   coverage:
     needs: [test, browser]
     runs-on: ubuntu-26.04
@@ -136,11 +120,7 @@ jobs:
         with:
           pattern: coverage-*
           merge-multiple: true
-      - name: Combine coverage from every test job
-        # Fails if a data file is missing or unreadable, so a job that silently
-        # produced nothing cannot be combined away.
+      - name: Combine coverage and enforce the threshold
         run: |
           uv run --extra dev coverage combine
-          uv run --extra dev coverage report
-      - name: Enforce coverage threshold
-        run: uv run --extra dev coverage report --fail-under=85
+          uv run --extra dev coverage report --fail-under=85

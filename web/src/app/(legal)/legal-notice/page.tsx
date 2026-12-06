@@ -1,21 +1,13 @@
 import type { Metadata } from "next";
 import Link from "next/link";
+import { pageMetadata } from "@/lib/seo";
 
-export const metadata: Metadata = {
-  title: "Legal notice",
-  description: "Publisher, hosting, and intellectual property information for WebSkrap.",
-  alternates: { canonical: "https://kacigaya.github.io/webskrap/legal-notice/" },
-  openGraph: {
-    title: "Legal notice | WebSkrap",
-    description: "Publisher, hosting, and intellectual property information for WebSkrap.",
-    type: "website",
-  },
-  twitter: {
-    card: "summary",
-    title: "Legal notice | WebSkrap",
-    description: "Publisher, hosting, and intellectual property information for WebSkrap.",
-  },
-};
+export const metadata: Metadata = pageMetadata(
+  "/legal-notice/",
+  "Legal notice",
+  "Publisher, hosting, and intellectual property information for WebSkrap.",
+  "website",
+);
 
 export default function LegalNoticePage() {
   return (

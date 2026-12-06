@@ -6,7 +6,6 @@ import { MorphIcon, type IconNode } from "morphicons/react";
 import { useTheme } from "next-themes";
 import { Button } from "@/components/ui/button";
 
-// Lucide's sun and moon as icon data, so morphicons can morph between them.
 const SUN_ICON: IconNode = [
   ["circle", { cx: "12", cy: "12", r: "4" }],
   ["path", { d: "M12 2v2" }],
@@ -43,7 +42,6 @@ export function ThemeToggle() {
       onClick={() => setTheme(resolvedTheme === "dark" ? "light" : "dark")}
     >
       {mounted ? (
-        // First client render shows the current icon statically; later toggles morph.
         <MorphIcon
           icon={resolvedTheme === "dark" ? SUN_ICON : MOON_ICON}
           reducedMotion="user"

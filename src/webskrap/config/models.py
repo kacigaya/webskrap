@@ -169,7 +169,6 @@ class SessionConfig(BaseModel):
     # automation. It needs Linux with the lavapipe Vulkan ICD (Debian/Ubuntu:
     # mesa-vulkan-drivers). Under virtual_display, "auto" launches as "mesa"
     # when lavapipe is installed and no Intel, AMD or NVIDIA GPU is found.
-    # Keep "auto" on a machine with a real GPU.
     gpu: GpuBackend = GpuBackend.AUTO
     # Native Chromium rendering reduction. When enabled, canvas readback and
     # WebGL are disabled through browser flags. This avoids high-entropy
@@ -178,7 +177,6 @@ class SessionConfig(BaseModel):
     # is itself rare: fingerprinting audits report it as blocking. To hide
     # SwiftShader without losing WebGL, use gpu="mesa" instead.
     reduce_fingerprint_surface: bool = False
-    # Supply Chromium's synthetic camera and microphone when a page needs
     # media devices. Permission prompts still follow the normal browser flow.
     fake_media_devices: bool = False
     # Render this many device pixels per CSS pixel through
