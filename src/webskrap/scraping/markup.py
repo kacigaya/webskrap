@@ -290,12 +290,30 @@ class _TreeBuilder(HTMLParser):
         self.root = Element("#document", {}, None)
         self._open = [self.root]
         self._counts: Counter[str] = Counter()
+        self._text: list[str] = []
+        self._text_blocks: list[str] = []
+
+    def close(self) -> None:
+        super().close()
+        if self._text:
+            self._flush_text()
+
+    def _flush_text(self) -> None:
+        text = "".join(self._text)
+        self._text.clear()
+        if self._text_blocks:
+            self._text_blocks.append(text)
+            text = "".join(self._text_blocks)
+            self._text_blocks.clear()
+        self._open[-1].children[-1] = text
 
     def _pop(self) -> None:
         self._counts[self._open.pop().tag] -= 1
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
-        closers = _IMPLIED_END.get(tag, frozenset())
+        if self._text:
+            self._flush_text()
+        closers = _IMPLIED_END.get(tag, ())
         while len(self._open) > 1 and (
             self._open[-1].tag in closers or (tag in _CLOSES_P and self._open[-1].tag == "p")
         ):
@@ -312,6 +330,8 @@ class _TreeBuilder(HTMLParser):
     def handle_endtag(self, tag: str) -> None:
         if self._counts[tag] <= 0:
             return
+        if self._text:
+            self._flush_text()
         while self._open[-1].tag != tag:
             self._pop()
         self._pop()
@@ -320,7 +340,12 @@ class _TreeBuilder(HTMLParser):
         children = self._open[-1].children
         last = children[-1] if children else None
         if isinstance(last, str):
-            children[-1] = last + data
+            if not self._text:
+                self._text.append(last)
+            elif len(self._text) == 256:
+                self._text_blocks.append("".join(self._text))
+                self._text.clear()
+            self._text.append(data)
         else:
             children.append(data)
 
