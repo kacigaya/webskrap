@@ -17,8 +17,16 @@ from webskrap.driver import cdp_dom, cdp_session, keyboard, text_search
 from webskrap.driver import snapshot as cdp_snapshot
 from webskrap.driver.cdp import CDPPage
 from webskrap.driver.text_search import text_window
-from webskrap.driver.view_types import BrowserView, Viewport
+from webskrap.driver.view_types import BrowserView as BrowserView
+from webskrap.driver.view_types import Viewport as Viewport
 from webskrap.errors import ErrorCode, WebSkrapError
+
+evaluate = cdp_session.evaluate
+insert_text = cdp_session.insert_text
+page_state = cdp_session.page_state
+read_text = cdp_session.read_text
+view = cdp_session.view
+viewport = cdp_session.viewport
 
 DEFAULT_ACTION_TIMEOUT_MS = 10_000.0
 
@@ -68,35 +76,6 @@ async def element_action(page: CDPPage, action: str, target: str, values: list[s
     """
     arguments = element_arguments(action, values)
     await cdp_dom.element_action(page, action, target, arguments)
-
-
-async def evaluate(page: CDPPage, expression: str) -> Any:
-    """Evaluate ``expression`` in the page's own JavaScript world.
-
-    An ``eval`` caller expects what the page's scripts see, such as
-    ``window.app``, so this does not use an isolated world. See
-    :func:`webskrap.driver.cdp_session.evaluate`.
-    """
-    return await cdp_session.evaluate(page, expression)
-
-
-async def page_state(page: CDPPage) -> dict[str, Any]:
-    """Return the page's current ``{"url", "title"}``."""
-    return await cdp_session.page_state(page)
-
-
-async def viewport(page: CDPPage) -> Viewport:
-    """Return viewport size and scroll offset in CSS pixels."""
-    return await cdp_session.viewport(page)
-
-
-async def view(page: CDPPage) -> BrowserView:
-    """Capture the visible page at one image pixel per CSS pixel.
-
-    Full-page and device-scale screenshots cannot be used directly with mouse
-    coordinates. Read PNG dimensions so metadata describes the actual image.
-    """
-    return await cdp_session.view(page)
 
 
 def validate_mouse(
@@ -184,11 +163,6 @@ async def mouse_action(
         delta_y=delta_y,
         button=button,
     )
-
-
-async def insert_text(page: CDPPage, text: str) -> dict[str, Any]:
-    """Insert literal text into the focused control without interpreting keys."""
-    return await cdp_session.insert_text(page, text)
 
 
 async def goto(
@@ -286,16 +260,6 @@ async def snapshot(
     """Return the page state plus a snapshot whose elements carry ``eN`` refs."""
     tree = await cdp_snapshot.snapshot(page, depth=depth, target=target, boxes=boxes)
     return {**await page_state(page), "snapshot": tree}
-
-
-async def read_text(page: CDPPage, *, max_chars: int, offset: int = 0) -> dict[str, Any]:
-    """Return a visible-text window, limiting data transferred from the browser.
-
-    Offsets count Unicode code points, to match Python's text_window offsets,
-    including astral characters. The browser still computes the full body
-    text to report its exact length.
-    """
-    return await cdp_session.read_text(page, max_chars=max_chars, offset=offset)
 
 
 #: Page text searched by :func:`search_text`; longer text is cut, not refused.

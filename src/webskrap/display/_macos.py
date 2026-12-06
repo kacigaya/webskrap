@@ -79,51 +79,36 @@ class _Runtime:
         self.cg = ctypes.CDLL(CORE_GRAPHICS_PATH)
         self.cf = ctypes.CDLL(CORE_FOUNDATION_PATH)
         ctypes.CDLL(FOUNDATION_PATH)
-        self.objc.objc_getClass.restype = c_void_p
-        self.objc.objc_getClass.argtypes = (ctypes.c_char_p,)
-        self.objc.sel_registerName.restype = c_void_p
-        self.objc.sel_registerName.argtypes = (ctypes.c_char_p,)
+        display_ids = ctypes.POINTER(c_uint32)
+        for function, result, args in (
+            (self.objc.objc_getClass, c_void_p, (ctypes.c_char_p,)),
+            (self.objc.sel_registerName, c_void_p, (ctypes.c_char_p,)),
+            (self.system.dispatch_get_global_queue, c_void_p, (ctypes.c_long, ctypes.c_ulong)),
+            (self.cg.CGDisplayBounds, CGRect, (c_uint32,)),
+            (self.cg.CGDisplayPixelsWide, ctypes.c_size_t, (c_uint32,)),
+            (self.cg.CGDisplayPixelsHigh, ctypes.c_size_t, (c_uint32,)),
+            (self.cg.CGGetOnlineDisplayList, c_int32, (c_uint32, display_ids, display_ids)),
+            (self.cg.CGBeginDisplayConfiguration, c_int32, (ctypes.POINTER(c_void_p),)),
+            (self.cg.CGConfigureDisplayOrigin, c_int32, (c_void_p, c_uint32, c_int32, c_int32)),
+            (self.cg.CGConfigureDisplayMirrorOfDisplay, c_int32, (c_void_p, c_uint32, c_uint32)),
+            (self.cg.CGCompleteDisplayConfiguration, c_int32, (c_void_p, c_uint32)),
+            (self.cg.CGDisplayRegisterReconfigurationCallback, c_int32, (_RECONFIGURED, c_void_p)),
+            (self.cg.CGDisplayRemoveReconfigurationCallback, c_int32, (_RECONFIGURED, c_void_p)),
+            (self.cf.CFStringCreateWithCString, c_void_p, (c_void_p, ctypes.c_char_p, c_uint32)),
+            (
+                self.cf.CFPreferencesGetAppBooleanValue,
+                c_bool,
+                (c_void_p, c_void_p, ctypes.POINTER(c_bool)),
+            ),
+            (self.cf.CFRunLoopRunInMode, c_int32, (c_void_p, c_double, c_bool)),
+        ):
+            function.restype = result
+            function.argtypes = args
         self.objc.objc_autoreleasePoolPush.restype = c_void_p
         self.objc.objc_autoreleasePoolPop.argtypes = (c_void_p,)
-        self.system.dispatch_get_global_queue.restype = c_void_p
-        self.system.dispatch_get_global_queue.argtypes = (ctypes.c_long, ctypes.c_ulong)
-        self.cg.CGDisplayBounds.restype = CGRect
-        self.cg.CGDisplayBounds.argtypes = (c_uint32,)
-        self.cg.CGDisplayPixelsWide.restype = ctypes.c_size_t
-        self.cg.CGDisplayPixelsWide.argtypes = (c_uint32,)
-        self.cg.CGDisplayPixelsHigh.restype = ctypes.c_size_t
-        self.cg.CGDisplayPixelsHigh.argtypes = (c_uint32,)
-        self.cg.CGGetOnlineDisplayList.restype = c_int32
-        self.cg.CGGetOnlineDisplayList.argtypes = (
-            c_uint32,
-            ctypes.POINTER(c_uint32),
-            ctypes.POINTER(c_uint32),
-        )
-        self.cg.CGBeginDisplayConfiguration.restype = c_int32
-        self.cg.CGBeginDisplayConfiguration.argtypes = (ctypes.POINTER(c_void_p),)
-        self.cg.CGConfigureDisplayOrigin.restype = c_int32
-        self.cg.CGConfigureDisplayOrigin.argtypes = (c_void_p, c_uint32, c_int32, c_int32)
-        self.cg.CGConfigureDisplayMirrorOfDisplay.restype = c_int32
-        self.cg.CGConfigureDisplayMirrorOfDisplay.argtypes = (c_void_p, c_uint32, c_uint32)
-        self.cg.CGCompleteDisplayConfiguration.restype = c_int32
-        self.cg.CGCompleteDisplayConfiguration.argtypes = (c_void_p, c_uint32)
         self.cg.CGCancelDisplayConfiguration.argtypes = (c_void_p,)
-        self.cg.CGDisplayRegisterReconfigurationCallback.restype = c_int32
-        self.cg.CGDisplayRegisterReconfigurationCallback.argtypes = (_RECONFIGURED, c_void_p)
-        self.cg.CGDisplayRemoveReconfigurationCallback.restype = c_int32
-        self.cg.CGDisplayRemoveReconfigurationCallback.argtypes = (_RECONFIGURED, c_void_p)
         self.cg.CGSessionCopyCurrentDictionary.restype = c_void_p
         self.cf.CFRelease.argtypes = (c_void_p,)
-        self.cf.CFStringCreateWithCString.restype = c_void_p
-        self.cf.CFStringCreateWithCString.argtypes = (c_void_p, ctypes.c_char_p, c_uint32)
-        self.cf.CFPreferencesGetAppBooleanValue.restype = c_bool
-        self.cf.CFPreferencesGetAppBooleanValue.argtypes = (
-            c_void_p,
-            c_void_p,
-            ctypes.POINTER(c_bool),
-        )
-        self.cf.CFRunLoopRunInMode.restype = c_int32
-        self.cf.CFRunLoopRunInMode.argtypes = (c_void_p, c_double, c_bool)
         self.default_mode = c_void_p.in_dll(self.cf, "kCFRunLoopDefaultMode").value
         address = ctypes.cast(self.objc.objc_msgSend, c_void_p).value
         if address is None:

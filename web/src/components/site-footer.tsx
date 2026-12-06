@@ -4,6 +4,16 @@ const DOCS_URL = "/docs";
 const GITHUB_URL = "https://github.com/kacigaya/webskrap";
 const PYPI_URL = "https://pypi.org/project/webskrap/";
 
+const LINKS: { title: string; href: string; external?: boolean }[] = [
+  { title: "Documentation", href: DOCS_URL },
+  { title: "GitHub", href: GITHUB_URL, external: true },
+  { title: "PyPI", href: PYPI_URL, external: true },
+  { title: "Privacy", href: "/privacy" },
+  { title: "Cookies", href: "/cookies" },
+  { title: "Terms", href: "/terms" },
+  { title: "Legal notice", href: "/legal-notice" },
+];
+
 export function SiteFooter() {
   return (
     <footer className="mt-auto border-t">
@@ -13,27 +23,14 @@ export function SiteFooter() {
           aria-label="Footer"
           className="flex flex-wrap items-center justify-center gap-x-5 gap-y-3"
         >
-          <Link href={DOCS_URL} className="hover:text-foreground">
-            Documentation
-          </Link>
-          <a href={GITHUB_URL} className="hover:text-foreground">
-            GitHub
-          </a>
-          <a href={PYPI_URL} className="hover:text-foreground">
-            PyPI
-          </a>
-          <Link href="/privacy" className="hover:text-foreground">
-            Privacy
-          </Link>
-          <Link href="/cookies" className="hover:text-foreground">
-            Cookies
-          </Link>
-          <Link href="/terms" className="hover:text-foreground">
-            Terms
-          </Link>
-          <Link href="/legal-notice" className="hover:text-foreground">
-            Legal notice
-          </Link>
+          {LINKS.map(({ title, href, external }) => {
+            const Tag = external ? "a" : Link;
+            return (
+              <Tag key={href} href={href} className="hover:text-foreground">
+                {title}
+              </Tag>
+            );
+          })}
         </nav>
       </div>
     </footer>

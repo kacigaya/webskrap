@@ -154,7 +154,12 @@ async def history(page: CDPPage, method: str) -> dict[str, Any]:
 
 
 async def read_text(page: CDPPage, *, max_chars: int, offset: int = 0) -> dict[str, Any]:
-    """Return a visible-text window; see :func:`webskrap.browser.actions.read_text`."""
+    """Return a visible-text window, limiting data transferred from the browser.
+
+    Offsets count Unicode code points, to match Python's text_window offsets,
+    including astral characters. The browser still computes the full body
+    text to report its exact length.
+    """
     window = await page.evaluate(
         _TEXT_SCRIPT, {"limit": max(0, max_chars), "start": max(0, offset)}
     )
@@ -406,31 +411,25 @@ async def wait_for(
         WebSkrapError: ``timeout`` when the condition is not met in time, or
             ``usage`` for a selector that is not valid CSS.
     """
-    if text is not None:
-        needle = text
+    for needle, visible in ((text, True), (text_gone, False)):
+        if needle is None:
+            continue
 
-        async def text_visible() -> bool:
-            return bool(await page.evaluate(_TEXT_VISIBLE_SCRIPT, {"needle": needle}))
+        async def text_reached(needle: str = needle, visible: bool = visible) -> bool:
+            return bool(await page.evaluate(_TEXT_VISIBLE_SCRIPT, {"needle": needle})) == visible
 
-        await poll(text_visible, timeout_ms, f"text '{text}'")
-    if text_gone is not None:
-        gone = text_gone
-
-        async def text_hidden() -> bool:
-            return not await page.evaluate(_TEXT_VISIBLE_SCRIPT, {"needle": gone})
-
-        await poll(text_hidden, timeout_ms, f"text '{text_gone}' to disappear")
+        suffix = "" if visible else " to disappear"
+        await poll(text_reached, timeout_ms, f"text '{needle}'{suffix}")
     if selector is not None:
         target = selector
-        wanted = selector_state
 
         async def selector_reached() -> bool:
             state = await cdp_dom.element_state(page, target)
-            if wanted == "attached":
+            if selector_state == "attached":
                 return state != "detached"
-            if wanted == "hidden":
+            if selector_state == "hidden":
                 return state != "visible"
-            return state == wanted
+            return state == selector_state
 
         await poll(selector_reached, timeout_ms, f"{selector} to be {selector_state}")
     if load_state is not None:

@@ -12,7 +12,7 @@ import time
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 
 import anyio
 import pytest
@@ -1134,6 +1134,39 @@ def _stub_virtual_display(monkeypatch: pytest.MonkeyPatch) -> list[tuple[int, Pa
     monkeypatch.setattr(display.VirtualDisplay, "start", fake_start)
     monkeypatch.setattr(display, "stop_detached", lambda pid, path: stops.append((pid, path)))
     return stops
+
+
+@pytest.mark.parametrize("fails_during", ["proxy authentication", "state write"])
+def test_open_failure_cleans_up_unrecorded_browser_and_display(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, fails_during: str
+) -> None:
+    _stub_session_launch(monkeypatch, tmp_path)
+    stops = _stub_virtual_display(monkeypatch)
+    kill = Mock()
+    error = OSError(fails_during)
+    start_proxy = AsyncMock(
+        return_value=9876, side_effect=error if fails_during == "proxy authentication" else None
+    )
+    write_state = Mock(side_effect=error if fails_during == "state write" else None)
+    monkeypatch.setattr(browser_session, "effective_gpu", lambda *_args, **_kwargs: GpuBackend.AUTO)
+    monkeypatch.setattr(browser_session, "kill_browser", kill)
+    monkeypatch.setattr(browser_session, "start_proxy_auth", start_proxy)
+    monkeypatch.setattr(browser_session, "write_state", write_state)
+
+    with pytest.raises(OSError, match=fails_during):
+        asyncio.run(
+            browser_session.open_session(
+                "failed",
+                virtual_display=True,
+                proxy_server="http://proxy.test:8080",
+                proxy_username="user",
+            )
+        )
+
+    kill.assert_called_once_with(1234, force=True)
+    assert stops == [(_FakeDisplay.pid, _FakeDisplay.directory)]
+    assert browser_session.read_state(browser_session.session_dir("failed")) is None
+    assert write_state.call_count == int(fails_during == "state write")
 
 
 def test_open_keeps_a_virtual_display_for_the_session_and_close_stops_it(

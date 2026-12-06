@@ -1,25 +1,14 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { LEGAL_UPDATED } from "../updated";
+import { pageMetadata } from "@/lib/seo";
 
-export const metadata: Metadata = {
-  title: "Cookies policy",
-  description:
-    "How WebSkrap handles cookies, browser storage, and preferences.",
-  alternates: { canonical: "https://kacigaya.github.io/webskrap/cookies/" },
-  openGraph: {
-    title: "Cookies policy | WebSkrap",
-    description:
-      "How WebSkrap handles cookies, browser storage, and preferences.",
-    type: "website",
-  },
-  twitter: {
-    card: "summary",
-    title: "Cookies policy | WebSkrap",
-    description:
-      "How WebSkrap handles cookies, browser storage, and preferences.",
-  },
-};
+export const metadata: Metadata = pageMetadata(
+  "/cookies/",
+  "Cookies policy",
+  "How WebSkrap handles cookies, browser storage, and preferences.",
+  "website",
+);
 
 export default function PolicyPage() {
   return (

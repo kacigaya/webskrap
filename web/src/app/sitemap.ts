@@ -14,21 +14,14 @@ export default function sitemap(): MetadataRoute.Sitemap {
     };
   });
 
-  const routes = [
-    {
-      url: `${SITE_URL}/`,
-      changeFrequency: "weekly" as const,
-      priority: 1,
-    },
-    {
-      url: `${SITE_URL}/docs/benchmarks/`,
-      changeFrequency: "monthly" as const,
-      priority: 0.6,
-    },
-    { url: `${SITE_URL}/privacy/`, changeFrequency: "yearly" as const, priority: 0.3 },
-    { url: `${SITE_URL}/cookies/`, changeFrequency: "yearly" as const, priority: 0.3 },
-    { url: `${SITE_URL}/terms/`, changeFrequency: "yearly" as const, priority: 0.3 },
-    { url: `${SITE_URL}/legal-notice/`, changeFrequency: "yearly" as const, priority: 0.3 },
+  const routes: MetadataRoute.Sitemap = [
+    { url: `${SITE_URL}/`, changeFrequency: "weekly", priority: 1 },
+    { url: `${SITE_URL}/docs/benchmarks/`, changeFrequency: "monthly", priority: 0.6 },
+    ...["privacy", "cookies", "terms", "legal-notice"].map((page) => ({
+      url: `${SITE_URL}/${page}/`,
+      changeFrequency: "yearly" as const,
+      priority: 0.3,
+    })),
   ];
 
   return [...routes, ...docs];

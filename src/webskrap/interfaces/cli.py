@@ -39,8 +39,13 @@ from webskrap.errors import (
     is_sandbox_failure,
 )
 from webskrap.interfaces.browser_cli import (
+    FormatOption,
     GpuOption,
     ProfileOption,
+    SolveCloudflareOption,
+    SolveDatadomeOption,
+    SolvePerimeterxOption,
+    SolveRecaptchaOption,
     VirtualDisplayOption,
     browser_app,
 )
@@ -54,12 +59,7 @@ from webskrap.interfaces.cli_output import (
 )
 from webskrap.interfaces.cli_schema import describe_command as describe_command
 from webskrap.scraping.client import WebSkrapClient
-from webskrap.scraping.results import (
-    FetchResult,
-    SearchResult,
-    shape_fetch_result,
-    shape_search_result,
-)
+from webskrap.scraping.results import shape_fetch_result, shape_search_result
 
 app = typer.Typer(help="WebSkrap browser scraping toolkit.")
 app.add_typer(browser_app, name="browser")
@@ -75,10 +75,7 @@ UserDataDirOption = Annotated[
     Path | None,
     typer.Option("--user-data-dir", help="Persistent browser profile directory."),
 ]
-OutputFormatOption = Annotated[
-    str,
-    typer.Option("--format", help="Output format: human or json."),
-]
+OutputFormatOption = FormatOption
 DeclineCookiesTimeoutMsOption = Annotated[
     float,
     typer.Option(
@@ -150,10 +147,7 @@ def install_command(
         bool,
         typer.Option("--force", help="Download again even when this version is installed."),
     ] = False,
-    format: Annotated[
-        str,
-        typer.Option("--format", help="Output format: human or json."),
-    ] = "human",
+    format: FormatOption = "human",
 ) -> None:
     """Download Chrome for Testing, the browser WebSkrap drives by default."""
     output_format = parse_output_format(format)
@@ -173,10 +167,7 @@ def install_command(
 
 @app.command("profiles")
 def profiles_command(
-    format: Annotated[
-        str,
-        typer.Option("--format", help="Output format: human or json."),
-    ] = "human",
+    format: FormatOption = "human",
 ) -> None:
     """List the bundled browser profiles."""
     output_format = parse_output_format(format)
@@ -251,10 +242,7 @@ def mcp_command() -> None:
 
 @app.command("doctor")
 def doctor_command(
-    format: Annotated[
-        str,
-        typer.Option("--format", help="Output format: human or json."),
-    ] = "human",
+    format: FormatOption = "human",
 ) -> None:
     """Check that Chromium is installed and can launch."""
     output_format = parse_output_format(format)
@@ -345,34 +333,10 @@ def fetch_command(
         ),
     ] = True,
     decline_cookies_timeout_ms: DeclineCookiesTimeoutMsOption = 2_000,
-    solve_cloudflare: Annotated[
-        bool,
-        typer.Option(
-            "--solve-cloudflare",
-            help="Click Cloudflare's Turnstile checkbox and wait up to 60 s for the real page.",
-        ),
-    ] = False,
-    solve_datadome: Annotated[
-        bool,
-        typer.Option(
-            "--solve-datadome",
-            help="Drag DataDome's slider CAPTCHA and wait up to 60 s for the real page.",
-        ),
-    ] = False,
-    solve_perimeterx: Annotated[
-        bool,
-        typer.Option(
-            "--solve-perimeterx",
-            help="Hold HUMAN's Press & Hold button and wait up to 60 s for the real page.",
-        ),
-    ] = False,
-    solve_recaptcha: Annotated[
-        bool,
-        typer.Option(
-            "--solve-recaptcha",
-            help="Click a reCAPTCHA v2 or hCaptcha checkbox on a blocked page; wait up to 60 s.",
-        ),
-    ] = False,
+    solve_cloudflare: SolveCloudflareOption = False,
+    solve_datadome: SolveDatadomeOption = False,
+    solve_perimeterx: SolvePerimeterxOption = False,
+    solve_recaptcha: SolveRecaptchaOption = False,
     profile_mode: ProfileModeOption = "native",
     reduce_fingerprint_surface: ReduceFingerprintSurfaceOption = False,
     mask_headless_user_agent: MaskHeadlessUserAgentOption = False,
@@ -384,81 +348,6 @@ def fetch_command(
     webrtc_ip_handling_policy: WebrtcIpHandlingPolicyOption = None,
 ) -> None:
     """Fetch a URL in headless Chromium and report the result."""
-    asyncio.run(
-        _fetch(
-            url=url,
-            profile=profile,
-            channel=channel,
-            user_data_dir=user_data_dir,
-            screenshot=screenshot,
-            output=output,
-            output_format=output_format,
-            max_chars=max_chars,
-            offset=offset,
-            stdout=stdout,
-            text_only=text_only,
-            links=links,
-            max_links=max_links,
-            quiet=quiet,
-            wait_until=wait_until,
-            ready_selector=ready_selector,
-            timeout_ms=timeout_ms,
-            resource_policy=resource_policy,
-            decline_cookies=decline_cookies,
-            decline_cookies_timeout_ms=decline_cookies_timeout_ms,
-            solve_cloudflare=solve_cloudflare,
-            solve_datadome=solve_datadome,
-            solve_perimeterx=solve_perimeterx,
-            solve_recaptcha=solve_recaptcha,
-            profile_mode=profile_mode,
-            reduce_fingerprint_surface=reduce_fingerprint_surface,
-            mask_headless_user_agent=mask_headless_user_agent,
-            virtual_display=virtual_display,
-            gpu=gpu,
-            fake_media_devices=fake_media_devices,
-            launch_args=launch_args or [],
-            no_sandbox=no_sandbox,
-            webrtc_ip_handling_policy=webrtc_ip_handling_policy,
-        )
-    )
-
-
-async def _fetch(
-    *,
-    url: str,
-    profile: str,
-    channel: str | None,
-    user_data_dir: Path | None,
-    screenshot: Path | None,
-    output: Path | None,
-    output_format: str,
-    max_chars: int,
-    offset: int,
-    stdout: bool,
-    text_only: bool,
-    links: bool,
-    max_links: int,
-    quiet: bool,
-    wait_until: str,
-    ready_selector: str | None,
-    timeout_ms: float,
-    resource_policy: ResourcePolicy,
-    decline_cookies: bool,
-    decline_cookies_timeout_ms: float,
-    solve_cloudflare: bool,
-    solve_datadome: bool,
-    solve_perimeterx: bool,
-    solve_recaptcha: bool,
-    profile_mode: str,
-    reduce_fingerprint_surface: bool,
-    mask_headless_user_agent: bool,
-    virtual_display: bool,
-    gpu: GpuBackend,
-    fake_media_devices: bool,
-    launch_args: list[str],
-    no_sandbox: bool,
-    webrtc_ip_handling_policy: str | None,
-) -> None:
     parsed_output_format = parse_output_format(output_format)
     selected_profile = get_profile(profile)
     config = _session_config(
@@ -479,15 +368,15 @@ async def _fetch(
         virtual_display=virtual_display,
         gpu=gpu,
         fake_media_devices=fake_media_devices,
-        launch_args=launch_args,
+        launch_args=launch_args or [],
         webrtc_ip_handling_policy=webrtc_ip_handling_policy,
     )
 
-    try:
-        parsed_wait_until = parse_cli_value(wait_until, parse_wait_until)
-        result = await _with_channel_fallback(
-            lambda resolved: _run_fetch(
-                resolved,
+    parsed_wait_until = parse_cli_value(wait_until, parse_wait_until)
+    result = asyncio.run(
+        _run_command(
+            lambda client, resolved: client.fetch(
+                config=resolved,
                 url=url,
                 profile=selected_profile,
                 wait_until=parsed_wait_until,
@@ -501,13 +390,7 @@ async def _fetch(
             config,
             parsed_output_format,
         )
-    except (typer.Exit, typer.Abort, typer.BadParameter):
-        raise
-    except Exception as exc:
-        # A timeout, a refused host or an unwritable path leaves through the
-        # same envelope as a launch failure, so `--format json` never has to
-        # answer with Rich markup on stderr.
-        fail(exc, parsed_output_format)
+    )
 
     if output:
         output.parent.mkdir(parents=True, exist_ok=True)
@@ -586,55 +469,6 @@ def search_command(
     unwrapped. Google is not offered. A `blocked` failure means the engine
     served a bot challenge: switch engine or exit IP rather than retrying.
     """
-    asyncio.run(
-        _search(
-            query=query,
-            engine=engine,
-            max_results=max_results,
-            profile=profile,
-            channel=channel,
-            user_data_dir=user_data_dir,
-            output_format=output_format,
-            timeout_ms=timeout_ms,
-            resource_policy=resource_policy,
-            decline_cookies=decline_cookies,
-            decline_cookies_timeout_ms=decline_cookies_timeout_ms,
-            profile_mode=profile_mode,
-            reduce_fingerprint_surface=reduce_fingerprint_surface,
-            mask_headless_user_agent=mask_headless_user_agent,
-            virtual_display=virtual_display,
-            gpu=gpu,
-            fake_media_devices=fake_media_devices,
-            launch_args=launch_args or [],
-            no_sandbox=no_sandbox,
-            webrtc_ip_handling_policy=webrtc_ip_handling_policy,
-        )
-    )
-
-
-async def _search(
-    *,
-    query: str,
-    engine: SearchEngine,
-    max_results: int,
-    profile: str,
-    channel: str | None,
-    user_data_dir: Path | None,
-    output_format: str,
-    timeout_ms: float,
-    resource_policy: ResourcePolicy,
-    decline_cookies: bool,
-    decline_cookies_timeout_ms: float,
-    profile_mode: str,
-    reduce_fingerprint_surface: bool,
-    mask_headless_user_agent: bool,
-    virtual_display: bool,
-    gpu: GpuBackend,
-    fake_media_devices: bool,
-    launch_args: list[str],
-    no_sandbox: bool,
-    webrtc_ip_handling_policy: str | None,
-) -> None:
     parsed_output_format = parse_output_format(output_format)
     config = _session_config(
         channel=channel,
@@ -650,14 +484,14 @@ async def _search(
         virtual_display=virtual_display,
         gpu=gpu,
         fake_media_devices=fake_media_devices,
-        launch_args=launch_args,
+        launch_args=launch_args or [],
         webrtc_ip_handling_policy=webrtc_ip_handling_policy,
     )
 
-    try:
-        result = await _with_channel_fallback(
-            lambda resolved: _run_search(
-                resolved,
+    result = asyncio.run(
+        _run_command(
+            lambda client, resolved: client.search(
+                config=resolved,
                 query=query,
                 engine=engine,
                 max_results=max_results,
@@ -667,10 +501,7 @@ async def _search(
             config,
             parsed_output_format,
         )
-    except (typer.Exit, typer.Abort, typer.BadParameter):
-        raise
-    except Exception as exc:
-        fail(exc, parsed_output_format)
+    )
 
     if parsed_output_format == "json":
         print_json(shape_search_result(result))
@@ -750,22 +581,16 @@ def _fail_launch(exc: Exception, output_format: OutputFormat) -> NoReturn:
     fail(WebSkrapError(message, code=ErrorCode.BROWSER_LAUNCH), output_format)
 
 
-async def _run_fetch(config: SessionConfig, **kwargs: Any) -> FetchResult:
-    async with WebSkrapClient() as client:
-        return await client.fetch(config=config, **kwargs)
-
-
-async def _run_search(config: SessionConfig, **kwargs: Any) -> SearchResult:
-    async with WebSkrapClient() as client:
-        return await client.search(config=config, **kwargs)
-
-
-async def _with_channel_fallback(
-    run: Callable[[SessionConfig], Awaitable[T]],
+async def _run_command(
+    run: Callable[[WebSkrapClient, SessionConfig], Awaitable[T]],
     config: SessionConfig,
     output_format: OutputFormat,
 ) -> T:
-    """Run with :func:`with_channel_fallback`, reporting launch failures cleanly."""
+    """Run a command with channel fallback and the shared failure format."""
+
+    async def attempt(resolved: SessionConfig) -> T:
+        async with WebSkrapClient() as client:
+            return await run(client, resolved)
 
     def announce(failed: str | None, retry: str | None) -> None:
         stderr_console.print(
@@ -773,11 +598,13 @@ async def _with_channel_fallback(
         )
 
     try:
-        return await with_channel_fallback(run, config, on_retry=announce)
+        return await with_channel_fallback(attempt, config, on_retry=announce)
+    except (typer.Exit, typer.Abort, typer.BadParameter):
+        raise
     except Exception as exc:
         if is_launch_failure(exc) or is_sandbox_failure(exc):
             _fail_launch(exc, output_format)
-        raise
+        fail(exc, output_format)
 
 
 def _print_doctor_result(result: dict[str, Any]) -> None:

@@ -604,16 +604,6 @@ async def doctor() -> dict[str, Any]:
 register_browser_tools(mcp)
 
 
-def _guide() -> str:
-    """Read the packaged guide.
-
-    Kept as a data file rather than a string constant: it is a document, and
-    inlining it would push markdown tables through the source line-length rules
-    for no benefit.
-    """
-    return resources.files("webskrap.interfaces").joinpath("guide.md").read_text(encoding="utf-8")
-
-
 @mcp.resource(
     "webskrap://guide",
     name="webskrap_guide",
@@ -626,7 +616,7 @@ def _guide() -> str:
 )
 def guide_resource() -> str:
     """Return the long-form guide the short server instructions point at."""
-    return _guide()
+    return resources.files("webskrap.interfaces").joinpath("guide.md").read_text(encoding="utf-8")
 
 
 @mcp.resource(

@@ -1,21 +1,13 @@
 import type { Metadata } from "next";
 import Link from "next/link";
+import { pageMetadata } from "@/lib/seo";
 
-export const metadata: Metadata = {
-  title: "Terms of use",
-  description: "Terms for the WebSkrap website, documentation, and software.",
-  alternates: { canonical: "https://kacigaya.github.io/webskrap/terms/" },
-  openGraph: {
-    title: "Terms of use | WebSkrap",
-    description: "Terms for the WebSkrap website, documentation, and software.",
-    type: "website",
-  },
-  twitter: {
-    card: "summary",
-    title: "Terms of use | WebSkrap",
-    description: "Terms for the WebSkrap website, documentation, and software.",
-  },
-};
+export const metadata: Metadata = pageMetadata(
+  "/terms/",
+  "Terms of use",
+  "Terms for the WebSkrap website, documentation, and software.",
+  "website",
+);
 
 export default function TermsPage() {
   return (
