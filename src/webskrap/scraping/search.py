@@ -155,9 +155,6 @@ def _clean(text: str) -> str:
     return _WHITESPACE.sub(" ", text).strip()
 
 
-# DuckDuckGo
-
-
 def _ddg_unwrap(href: str) -> str:
     """Return the destination behind a ``duckduckgo.com/l/?uddg=`` redirect.
 
@@ -192,9 +189,6 @@ def _ddg_hits(root: _Element) -> Iterator[SearchHit]:
             url=_ddg_unwrap(anchor.get("href")),
             snippet=snippet.text() if snippet else "",
         )
-
-
-# Bing
 
 
 def _bing_unwrap(href: str) -> str:
@@ -238,9 +232,6 @@ def _bing_hits(root: _Element) -> Iterator[SearchHit]:
             url=_bing_unwrap(anchor.get("href")),
             snippet=caption.text() if caption else "",
         )
-
-
-# Registry
 
 
 @dataclass(frozen=True, slots=True)

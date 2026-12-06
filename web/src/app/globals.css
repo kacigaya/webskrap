@@ -147,7 +147,6 @@ code[data-theme*=" "] span {
 .prose :where(code):not(:where([data-theme], pre *))::after {
   content: none;
 }
-/* coss Kbd look for <kbd> inside docs prose */
 .prose kbd {
   display: inline-flex;
   height: 1.25rem;
@@ -171,7 +170,6 @@ code[data-theme*=" "] span {
   content: none;
 }
 
-/* Docs headings link to themselves; keep them looking like headings. */
 .prose :where(h2, h3) > a.heading-anchor {
   color: inherit;
   font-weight: inherit;

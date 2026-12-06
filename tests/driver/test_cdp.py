@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import sys
+from collections.abc import AsyncIterator
 from pathlib import Path
 from typing import Any
 
@@ -51,6 +52,15 @@ def _connection() -> tuple[CDPConnection, asyncio.StreamReader, _Writer]:
 
 def _feed(reader: asyncio.StreamReader, message: dict[str, Any]) -> None:
     reader.feed_data(json.dumps(message).encode() + b"\0")
+
+
+async def _commands(writer: _Writer) -> AsyncIterator[dict[str, Any]]:
+    index = 0
+    while True:
+        while len(writer.sent) <= index:
+            await asyncio.sleep(0)
+        yield writer.sent[index]
+        index += 1
 
 
 async def _reply_when_sent(
@@ -395,12 +405,7 @@ async def test_goto_waits_for_the_response_only_within_its_deadline() -> None:
     page = CDPPage(connection, "S1", "F1")
 
     async def browser() -> None:
-        answered = 0
-        while True:
-            while len(writer.sent) <= answered:
-                await asyncio.sleep(0)
-            message = writer.sent[answered]
-            answered += 1
+        async for message in _commands(writer):
             result = (
                 {"frameId": "F1", "loaderId": "L1"} if message["method"] == "Page.navigate" else {}
             )
@@ -429,12 +434,7 @@ async def test_goto_follows_a_document_that_replaces_itself_before_loading() -> 
         _feed(reader, {"method": method, "sessionId": "S1", "params": params})
 
     async def browser() -> None:
-        answered = 0
-        while True:
-            while len(writer.sent) <= answered:
-                await asyncio.sleep(0)
-            message = writer.sent[answered]
-            answered += 1
+        async for message in _commands(writer):
             result = (
                 {"frameId": "F1", "loaderId": "L1"} if message["method"] == "Page.navigate" else {}
             )
@@ -477,12 +477,7 @@ async def test_goto_distinguishes_http_errors_from_network_failures(
     page = CDPPage(connection, "S1", "F1")
 
     async def browser() -> None:
-        answered = 0
-        while True:
-            while len(writer.sent) <= answered:
-                await asyncio.sleep(0)
-            message = writer.sent[answered]
-            answered += 1
+        async for message in _commands(writer):
             result = {}
             if message["method"] == "Page.navigate":
                 result = {"frameId": "F1", "errorText": error_text}

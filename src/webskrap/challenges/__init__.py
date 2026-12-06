@@ -134,7 +134,6 @@ def blocked_hint(kind: BlockKind) -> str:
 
 # Return only fixed provider names, never page text, URLs, IDs or tokens.
 # An Akamai reference is <kind>.<8 hex>.<10-digit time>.<hex counter>.
-# Reading the DOM does not override any browser fingerprint surface.
 # Cloudflare block codes: 1005-1010 (ASN, IP, country, browser signature bans),
 # 1012 (access denied), 1015 (rate limited) and 1020 (firewall rule).
 _DETECT_SCRIPT = r"""({status, ray, cloudflare, akamai}) => {

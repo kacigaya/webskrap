@@ -1,8 +1,6 @@
 version: 2
 
 updates:
-  # Runtime and dev dependencies. pip-audit already fails CI on a known
-  # vulnerability; this is what actually opens the PR that fixes it.
   - package-ecosystem: uv
     directory: /
     schedule:

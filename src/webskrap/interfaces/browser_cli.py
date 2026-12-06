@@ -142,8 +142,6 @@ def _run(coroutine: Coroutine[Any, Any, T], output_format: OutputFormat) -> T:
     except (typer.Exit, typer.Abort, typer.BadParameter):
         raise
     except Exception as exc:
-        # Every failure, CDP or otherwise (an unwritable screenshot
-        # path, a dead session), leaves through the shared envelope.
         fail(exc, output_format)
 
 

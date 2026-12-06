@@ -6,63 +6,20 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from fake_client import FakeClient
 from typer.testing import CliRunner
 
 from webskrap.config.models import ResourcePolicy
 from webskrap.config.search import SearchEngine
 from webskrap.errors import EXIT_CODES, RECOVERY_HINTS, ErrorCode, WebSkrapError
 from webskrap.interfaces import cli
-from webskrap.scraping.results import FetchResult, Link, SearchHit, SearchResult
+from webskrap.scraping.results import FetchResult, Link, SearchResult
 
 runner = CliRunner()
 
 
-class _FakeClient:
+class _FakeClient(FakeClient):
     calls: list[dict[str, Any]] = []
-
-    async def __aenter__(self) -> _FakeClient:
-        return self
-
-    async def __aexit__(
-        self,
-        _exc_type: object,
-        _exc: object,
-        _traceback: object,
-    ) -> None:
-        return None
-
-    async def fetch(self, url: str, **kwargs: Any) -> FetchResult:
-        self.calls.append({"url": url, **kwargs})
-        text = "Readable body" if kwargs.get("text_only") else "<html>abcdef</html>"
-        return FetchResult(
-            url=url,
-            final_url=f"{url}/final",
-            status=200,
-            ok=True,
-            headers={"content-type": "text/html"},
-            text=text,
-            title="Example",
-            cookies=[],
-            timings={"elapsed_ms": 12.34},
-        )
-
-    async def search(self, query: str, **kwargs: Any) -> SearchResult:
-        self.calls.append({"query": query, **kwargs})
-        hits = [
-            SearchHit(title="Example Domain", url="https://example.com/", snippet="Illustrative."),
-            SearchHit(title="IANA", url="https://www.iana.org/help/example-domains"),
-        ]
-        return SearchResult(
-            query=query,
-            engine=kwargs["engine"],
-            url="https://www.bing.com/search?q=example+domain",
-            final_url="https://www.bing.com/search?q=example+domain",
-            status=200,
-            ok=True,
-            hits=hits[: kwargs["max_results"]],
-            hits_total=len(hits),
-            timings={"elapsed_ms": 12.34},
-        )
 
 
 def _fake_client(monkeypatch: Any) -> None:
@@ -547,7 +504,6 @@ def test_doctor_human_prints_the_surrounding_facts(monkeypatch: Any) -> None:
     assert "mcp missing" in result.output
     assert "/browsers/chrome" in result.output
     assert "1 (1 running)" in result.output
-    # Only the overrides actually set are shown.
     assert "WEBSKRAP_BROWSER_DIR" not in result.output
 
 

@@ -47,8 +47,6 @@ from webskrap.driver.launch import launch
 
 REPORT = Path(".webskrap/reports/driver-parity.json")
 
-# A page passes when no known challenge is on it and its title is not a
-# challenge or block title.
 _GENERIC_CHECK = f"""(() => {{
   const detected = ({_DETECT_SCRIPT})(
     {{ status: null, ray: null, cloudflare: false, akamai: false }});
@@ -247,8 +245,6 @@ async def run_once(
     url, check = TARGETS[target]
     started = time.monotonic()
     verdict: dict[str, Any] = {"state": "pending", "detail": ""}
-    # A pass after a challenge means the challenge cleared; a pass without one
-    # means the target never challenged this run.
     challenged = False
     try:
         drivers = SESSION_DRIVERS if via == "session" else DRIVERS

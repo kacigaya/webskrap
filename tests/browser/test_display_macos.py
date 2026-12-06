@@ -165,7 +165,6 @@ def test_arrangement_moves_an_overlapping_display_right_in_logical_points(runtim
     state = {"virtual": virtual}
 
     def complete(*_):
-        # WindowServer applies the move, then tells every app, this one included.
         state["virtual"] = moved
         callback = runtime.cg.CGDisplayRegisterReconfigurationCallback.call_args.args[0]
         callback(42, _macos._BEGIN_CONFIGURATION_FLAG | _macos._MOVED_FLAG, None)

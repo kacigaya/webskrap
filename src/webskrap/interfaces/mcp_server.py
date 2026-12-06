@@ -195,7 +195,6 @@ async def _run_fetch(
             "solve_recaptcha": resolved.solve_recaptcha,
         }
         if not isinstance(runtime, FetchRuntime):
-            # Direct Python tool calls retain their one-shot lifecycle.
             async with WebSkrapClient() as client:
                 return await client.fetch(url, config=resolved, profile=profile, **fetch_options)
         async with runtime.use(session, resolved, profile) as target:

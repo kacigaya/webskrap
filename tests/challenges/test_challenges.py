@@ -183,7 +183,6 @@ async def test_datadome_device_check_can_be_detected_before_its_iframe_exists(
         ("cloudflare-custom-block.html", 403, {"server": "cloudflare"}, None),
         ("cloudflare-custom-block.html", 403, {"server": "nginx", "cf-ray": "x"}, None),
         ("akamai-reference-403.html", 403, {"server": "Apache"}, None),
-        # Ordinary pages that must stay unblocked.
         ("api-403.html", 403, CLOUDFLARE, None),
         ("api-403.html", 403, AKAMAI, None),
         ("not-found-404.html", 404, AKAMAI, None),

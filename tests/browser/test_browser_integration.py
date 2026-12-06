@@ -295,7 +295,6 @@ async def test_declines_late_text_cookie_notice(test_server: str, sandbox_suppor
 
     assert result.cookie_notice_declined == "text"
     assert "Continue without accepting" not in result.text
-    # The decoy outside a consent container must never be clicked.
     assert "Decline invitation" in result.text
 
 
@@ -596,7 +595,6 @@ async def test_fetch_loads_resources_for_task(
         )
         assert content == expected
         assert (tmp_path / "page.png").exists() is screenshot
-        # A second fetch in the same session must keep its own output policy.
         if policy == "auto":
             other = await session.fetch(
                 f"{test_server}/resource-probe",
