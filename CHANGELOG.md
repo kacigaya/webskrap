@@ -25,8 +25,8 @@ history, so they summarize each release rather than list every change.
 
 ### Fixed
 
-- HTML parsing joins adjacent text once, so comments and stray closing tags
-  no longer make large text runs slow to parse.
+- The HTML parser assembles fragmented text in groups. Comments and stray
+  end tags no longer cause repeated copies of the full text run.
 - Relative persistent profile paths are resolved before launching Chromium.
   On Windows, Chrome otherwise ignores the profile and can open an existing
   browser session instead of the requested automated session.

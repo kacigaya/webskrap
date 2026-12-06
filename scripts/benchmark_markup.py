@@ -13,18 +13,35 @@ from pathlib import Path
 from webskrap import parse_html
 
 
-def measure(parse, html, expected, repeats):
-    wall = []
-    cpu = []
-    for _ in range(repeats):
-        gc.collect()
-        start = time.perf_counter()
-        cpu_start = time.process_time()
-        document = parse(html)
-        cpu.append(time.process_time() - cpu_start)
-        wall.append(time.perf_counter() - start)
-        assert document.text == expected
-        del document
+def measure(parsers, html, expected, repeats):
+    wall = {name: [] for name in parsers}
+    cpu = {name: [] for name in parsers}
+    order = list(parsers)
+    for trial in range(repeats):
+        if trial:
+            order.reverse()
+        for name in order:
+            gc.collect()
+            start = time.perf_counter()
+            cpu_start = time.process_time()
+            document = parsers[name](html)
+            cpu[name].append(time.process_time() - cpu_start)
+            wall[name].append(time.perf_counter() - start)
+            assert document.text == expected
+            del document
+    return {
+        name: {
+            "wall_seconds": wall[name],
+            "wall_median_seconds": statistics.median(wall[name]),
+            "cpu_seconds": cpu[name],
+            "cpu_median_seconds": statistics.median(cpu[name]),
+            "peak_traced_bytes": measure_peak(parse, html, expected),
+        }
+        for name, parse in parsers.items()
+    }
+
+
+def measure_peak(parse, html, expected):
     gc.collect()
     tracemalloc.start()
     try:
@@ -33,13 +50,7 @@ def measure(parse, html, expected, repeats):
     finally:
         tracemalloc.stop()
     assert document.text == expected
-    return {
-        "wall_seconds": wall,
-        "wall_median_seconds": statistics.median(wall),
-        "cpu_seconds": cpu,
-        "cpu_median_seconds": statistics.median(cpu),
-        "peak_traced_bytes": peak,
-    }
+    return peak
 
 
 def main():
@@ -50,7 +61,10 @@ def main():
     if args.repeats < 1:
         parser.error("--repeats must be at least one")
     baseline = runpy.run_path(str(args.baseline))["parse_html"]
-    cases = {"ordinary": ("<p>Text &amp; text.</p>" * 1000, "Text & text." * 1000)}
+    cases = {
+        "ordinary": ("<p>Text &amp; text.</p>" * 10000, "Text & text." * 10000),
+        "short_fragments": ("<p>" + "x<!-- gap -->" * 10000 + "</p>", "x" * 10000),
+    }
     for fragments in (1000, 10000, 20000):
         chunk = "x" * 512
         cases[f"fragmented_{fragments}"] = (
@@ -61,8 +75,7 @@ def main():
     for name, (html, expected) in cases.items():
         results[name] = {
             "html_chars": len(html),
-            "before": measure(baseline, html, expected, args.repeats),
-            "after": measure(parse_html, html, expected, args.repeats),
+            **measure({"before": baseline, "after": parse_html}, html, expected, args.repeats),
         }
     print(
         json.dumps(

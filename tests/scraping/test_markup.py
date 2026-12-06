@@ -128,6 +128,18 @@ def test_fragmented_text_stays_with_its_parent_when_tags_close_implicitly() -> N
         assert root.children[-1] == "ef"
 
 
+@pytest.mark.parametrize("count", [255, 256, 257, 512, 513])
+def test_fragmented_runs_preserve_text_at_block_boundaries(count: int) -> None:
+    expected = [str(index) for index in range(count - 1)] + ["😀"]
+    run = "<!-- gap -->".join(expected)
+    root = parse_html(f"<p>{run}<br>{run}</p>{run}")
+    paragraph = root.css("p")[0]
+    before, br, after = paragraph.children
+    assert before == after == root.children[-1] == "".join(expected)
+    assert isinstance(br, Element)
+    assert br.tag == "br"
+
+
 def test_fetch_result_css_reparses_only_when_text_changes() -> None:
     result = FetchResult(
         url="https://example.com",
