@@ -51,6 +51,14 @@ def _can_pool(config: SessionConfig) -> bool:
     return config.launch_headless and config.user_data_dir is None and config.storage_state is None
 
 
+def _same_options(
+    entry: _Pool | _NamedEntry, config: SessionConfig, profile: BrowserProfile
+) -> bool:
+    """True when ``entry`` was opened with ``profile`` and ``config`` minus per-call options."""
+    options = config.model_dump(exclude=_PER_CALL)
+    return entry.profile == profile and entry.config.model_dump(exclude=_PER_CALL) == options
+
+
 class FetchRuntime:
     """Share Chromium across compatible fetches, with a separate context per name.
 
@@ -68,6 +76,11 @@ class FetchRuntime:
         self._transient: dict[str, _Pool] = {}
         self._closed = False
 
+    def _ensure_open(self) -> None:
+        """Raise a usage error once the runtime is closed."""
+        if self._closed:
+            raise WebSkrapError("fetch runtime is closed", code=ErrorCode.USAGE)
+
     @asynccontextmanager
     async def use(
         self, name: str | None, config: SessionConfig, profile: BrowserProfile
@@ -76,15 +89,13 @@ class FetchRuntime:
         if name is not None and (not name.strip() or len(name) > 128):
             raise WebSkrapError("session must contain 1-128 characters", code=ErrorCode.USAGE)
         async with self._slots:
-            if self._closed:
-                raise WebSkrapError("fetch runtime is closed", code=ErrorCode.USAGE)
+            self._ensure_open()
             if name is None:
                 async with self._use_unnamed(config, profile) as session:
                     yield session
                 return
             async with self._lock:
-                if self._closed:
-                    raise WebSkrapError("fetch runtime is closed", code=ErrorCode.USAGE)
+                self._ensure_open()
                 entry = self._entries.get(name)
                 if entry is None:
                     if len(self._entries) >= MAX_FETCH_SESSIONS:
@@ -102,11 +113,7 @@ class FetchRuntime:
                     self._entries[name] = entry
                 elif entry.closing:
                     raise WebSkrapError("fetch session is closing", code=ErrorCode.USAGE)
-                elif (
-                    entry.config.model_dump(exclude=_PER_CALL)
-                    != config.model_dump(exclude=_PER_CALL)
-                    or entry.profile != profile
-                ):
+                elif not _same_options(entry, config, profile):
                     raise WebSkrapError(
                         "fetch session options changed; use fetch_session_close first",
                         code=ErrorCode.USAGE,
@@ -114,8 +121,7 @@ class FetchRuntime:
                 entry.active += 1
             try:
                 session, _ = await asyncio.shield(entry.opening)
-                if self._closed:
-                    raise WebSkrapError("fetch runtime is closed", code=ErrorCode.USAGE)
+                self._ensure_open()
                 entry.used = True
                 yield session
             finally:
@@ -157,16 +163,10 @@ class FetchRuntime:
     async def _use_pooled(
         self, config: SessionConfig, profile: BrowserProfile, pools: dict[str, _Pool]
     ) -> AsyncIterator[WebSkrapSession]:
-        options = config.model_dump(exclude=_PER_CALL)
         async with self._lock:
-            if self._closed:
-                raise WebSkrapError("fetch runtime is closed", code=ErrorCode.USAGE)
+            self._ensure_open()
             for candidate, entry in pools.items():
-                if (
-                    not entry.closing
-                    and entry.profile == profile
-                    and entry.config.model_dump(exclude=_PER_CALL) == options
-                ):
+                if not entry.closing and _same_options(entry, config, profile):
                     name = candidate
                     break
             else:

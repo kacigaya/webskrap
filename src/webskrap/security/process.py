@@ -37,11 +37,7 @@ def windows_process_start(pid: int) -> datetime | None:
             return None
         created, exited, kernel, user = (wintypes.FILETIME() for _ in range(4))
         if not kernel32.GetProcessTimes(
-            handle,
-            ctypes.byref(created),
-            ctypes.byref(exited),
-            ctypes.byref(kernel),
-            ctypes.byref(user),
+            handle, *map(ctypes.byref, (created, exited, kernel, user))
         ):
             return None
     finally:

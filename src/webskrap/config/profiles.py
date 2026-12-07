@@ -11,23 +11,11 @@ from __future__ import annotations
 from webskrap.config.profile import BrowserProfile, Viewport
 
 _PROFILES: dict[str, BrowserProfile] = {
-    "desktop-chrome": BrowserProfile(
-        name="desktop-chrome",
-        viewport=Viewport(width=1365, height=768),
-        screen=Viewport(width=1440, height=900),
-        locale="en-US",
-        timezone_id="Europe/Paris",
-        device_scale_factor=1,
-        navigator_languages=["en-US", "en"],
-    ),
+    "desktop-chrome": BrowserProfile(name="desktop-chrome"),
     "desktop-edge": BrowserProfile(
         name="desktop-edge",
         viewport=Viewport(width=1440, height=810),
         screen=Viewport(width=1536, height=864),
-        locale="en-US",
-        timezone_id="Europe/Paris",
-        device_scale_factor=1,
-        navigator_languages=["en-US", "en"],
     ),
     "mobile-chrome": BrowserProfile(
         name="mobile-chrome",
@@ -37,12 +25,9 @@ _PROFILES: dict[str, BrowserProfile] = {
         ),
         viewport=Viewport(width=412, height=915),
         screen=Viewport(width=412, height=915),
-        locale="en-US",
-        timezone_id="Europe/Paris",
         device_scale_factor=2.625,
         is_mobile=True,
         has_touch=True,
-        navigator_languages=["en-US", "en"],
     ),
 }
 
