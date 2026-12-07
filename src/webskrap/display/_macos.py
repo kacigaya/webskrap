@@ -410,11 +410,9 @@ async def place_browser(
             if arg.startswith(flag):
                 try:
                     values = [int(v) for v in arg[len(flag) :].split(",")]
-                    if len(values) != 2:
-                        raise ValueError
+                    bounds.update(zip(fields, values, strict=True))
                 except ValueError:
                     raise _fail(f"invalid window bounds: {arg}") from None
-                bounds.update(zip(fields, values, strict=True))
     deadline = time.monotonic() + READY_TIMEOUT_S
     target = None
     while time.monotonic() < deadline:

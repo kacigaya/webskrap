@@ -9,6 +9,7 @@ import json
 import logging
 import time
 from collections.abc import Callable, Iterable, Mapping
+from functools import partial
 from itertools import count
 from typing import Any
 from uuid import uuid4
@@ -194,19 +195,16 @@ class EventRecorder:
         """Start recording ``methods`` events from ``session_id``."""
         self._connection = connection
         self._session_id = session_id
-        self._methods = tuple(methods)
         self.events: list[tuple[str, dict[str, Any]]] = []
         self._changed = asyncio.Event()
-        self._handlers = {method: self._handler(method) for method in self._methods}
+        self._handlers = {method: partial(self._record, method) for method in methods}
         for method, handler in self._handlers.items():
             connection.on(method, handler, session_id=session_id)
 
-    def _handler(self, method: str) -> EventHandler:
-        def record(params: dict[str, Any]) -> None:
-            self.events.append((method, params))
-            self._changed.set()
-
-        return record
+    def _record(self, method: str, params: dict[str, Any]) -> None:
+        """Keep one ``method`` event and wake any waiter."""
+        self.events.append((method, params))
+        self._changed.set()
 
     async def wait(
         self, predicate: Callable[[str, dict[str, Any]], bool], *, timeout_s: float, what: str
@@ -311,18 +309,17 @@ class CDPPage:
         deadline = time.monotonic() + timeout_s
         try:
             navigation = await self.send("Page.navigate", {"url": url}, timeout_s=timeout_s)
+            error = navigation.get("errorText")
+            failure = WebSkrapError(f"{error} at {url}", code=ErrorCode.NAVIGATION)
             # Empty HTTP error bodies can commit Chromium's own error document.
             # They still have a real response, unlike DNS or TLS failures.
-            http_error = navigation.get("errorText") == "net::ERR_HTTP_RESPONSE_CODE_FAILURE"
-            if navigation.get("errorText") and not http_error:
-                msg = f"{navigation['errorText']} at {url}"
-                raise WebSkrapError(msg, code=ErrorCode.NAVIGATION)
+            http_error = error == "net::ERR_HTTP_RESPONSE_CODE_FAILURE"
+            if error and not http_error:
+                raise failure
             loader_id = navigation.get("loaderId")
             if not loader_id:
                 if http_error:
-                    raise WebSkrapError(
-                        f"{navigation['errorText']} at {url}", code=ErrorCode.NAVIGATION
-                    )
+                    raise failure
                 return {}
             loader_id = await self.wait_lifecycle(events, loader_id, wait_until, deadline, url)
             try:
@@ -340,15 +337,11 @@ class CDPPage:
                 if exc.code is not ErrorCode.TIMEOUT:
                     raise
                 if http_error:
-                    raise WebSkrapError(
-                        f"{navigation['errorText']} at {url}", code=ErrorCode.NAVIGATION
-                    ) from exc
+                    raise failure from exc
                 return {}
             response = document.get("response", {})
             if http_error and not 400 <= response.get("status", 0) <= 599:
-                raise WebSkrapError(
-                    f"{navigation['errorText']} at {url}", code=ErrorCode.NAVIGATION
-                )
+                raise failure
             return response
         finally:
             events.stop()
@@ -412,20 +405,13 @@ class CDPPage:
         document's top-left; it may extend past the viewport.
         """
         params: dict[str, Any] = {"format": "png"}
+        if clip is None and full_page:
+            metrics = await self.send("Page.getLayoutMetrics")
+            size = metrics.get("cssContentSize") or metrics["contentSize"]
+            clip = {"x": 0, "y": 0, "width": size["width"], "height": size["height"]}
         if clip is not None:
             params["captureBeyondViewport"] = True
             params["clip"] = {**clip, "scale": 1}
-        elif full_page:
-            metrics = await self.send("Page.getLayoutMetrics")
-            size = metrics.get("cssContentSize") or metrics["contentSize"]
-            params["captureBeyondViewport"] = True
-            params["clip"] = {
-                "x": 0,
-                "y": 0,
-                "width": size["width"],
-                "height": size["height"],
-                "scale": 1,
-            }
         shot = await self.send("Page.captureScreenshot", params)
         return base64.b64decode(shot["data"])
 
@@ -479,28 +465,27 @@ class CDPPage:
             CDPError: If the script threw or its value is not serializable.
         """
         source = f"({_EVALUATE_SCRIPT})({json.dumps(expression)}, {json.dumps(arg)})"
-        for attempt in range(2):
-            world = await self.shared_world()
-            try:
-                result = await self.send(
-                    "Runtime.evaluate",
-                    {
-                        "expression": source,
-                        "contextId": world,
-                        "returnByValue": True,
-                        "awaitPromise": True,
-                    },
-                )
-            except CDPError as exc:
-                if attempt == 0 and _STALE_CONTEXT in str(exc):
-                    self.forget_world()
-                    continue
+        flags = {"returnByValue": True, "awaitPromise": True}
+        world = await self.shared_world()
+        try:
+            result = await self.send(
+                "Runtime.evaluate", {"expression": source, "contextId": world, **flags}
+            )
+        except CDPError as exc:
+            if _STALE_CONTEXT not in str(exc):
                 raise
-            break
-        else:
-            raise AssertionError("unreachable")
-        if "exceptionDetails" in result:
-            details = result["exceptionDetails"]
-            description = details.get("exception", {}).get("description") or details.get("text")
-            raise CDPError(f"page script failed: {description}")
+            self.forget_world()
+            world = await self.shared_world()
+            result = await self.send(
+                "Runtime.evaluate", {"expression": source, "contextId": world, **flags}
+            )
+        _raise_for_exception(result)
         return result.get("result", {}).get("value")
+
+
+def _raise_for_exception(result: dict[str, Any]) -> None:
+    """Raise :class:`CDPError` when a ``Runtime`` reply reports a thrown exception."""
+    if "exceptionDetails" in result:
+        details = result["exceptionDetails"]
+        description = details.get("exception", {}).get("description") or details.get("text")
+        raise CDPError(f"page script failed: {description}")

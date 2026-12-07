@@ -30,18 +30,11 @@ DIRECTORY_PREFIX = "webskrap-display-"
 _FAMILY_WILD = 0xFFFF
 
 
-def _xauth_field(value: bytes) -> bytes:
-    return struct.pack(">H", len(value)) + value
-
-
 def write_cookie_file(path: Path, cookie: bytes) -> None:
     """Write a one-entry Xauthority file readable only by its owner."""
-    entry = (
-        struct.pack(">H", _FAMILY_WILD)
-        + _xauth_field(b"")
-        + _xauth_field(b"")
-        + _xauth_field(b"MIT-MAGIC-COOKIE-1")
-        + _xauth_field(cookie)
+    fields = (b"", b"", b"MIT-MAGIC-COOKIE-1", cookie)
+    entry = struct.pack(">H", _FAMILY_WILD) + b"".join(
+        struct.pack(">H", len(field)) + field for field in fields
     )
     fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     with os.fdopen(fd, "wb") as handle:

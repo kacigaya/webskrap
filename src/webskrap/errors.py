@@ -266,11 +266,10 @@ def error_payload(exc: BaseException) -> dict[str, str | bool]:
     from the MCP tools and from every CLI command run with ``--format json``,
     so one parser handles both.
     """
-    code = classify(exc)
     return {
         "ok": False,
         "error": first_line(exc),
-        "code": str(code),
+        "code": str(classify(exc)),
         "hint": recovery_hint(exc),
     }
 
@@ -283,8 +282,7 @@ def tool_message(exc: BaseException) -> str:
     is what turns "Timeout 10000ms exceeded" into something a caller can act on
     without a second round trip.
     """
-    code = classify(exc)
-    return f"{first_line(exc)} [code: {code}] {recovery_hint(exc)}"
+    return f"{first_line(exc)} [code: {classify(exc)}] {recovery_hint(exc)}"
 
 
 def exit_code(exc: BaseException) -> int:

@@ -10,13 +10,11 @@ says what to do next.
 from __future__ import annotations
 
 import asyncio
-import logging
 import os
 import sys
 from collections.abc import AsyncIterator, Iterable, Mapping
 from contextlib import asynccontextmanager, suppress
 from pathlib import Path
-from typing import TypeVar
 from uuid import uuid4
 
 from anyio import CancelScope
@@ -40,10 +38,6 @@ from webskrap.errors import (
 from webskrap.scraping.results import FetchResult, SearchResult
 from webskrap.scraping.session import WebSkrapSession
 from webskrap.security.urls import validate_url
-
-logger = logging.getLogger("webskrap.client")
-
-T = TypeVar("T")
 
 
 class WebSkrapClient:

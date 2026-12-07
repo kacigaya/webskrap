@@ -94,6 +94,17 @@ SessionProfileModeOption = Annotated[
         ),
     ),
 ]
+NoSandboxOption = Annotated[
+    bool,
+    typer.Option(
+        "--no-sandbox",
+        help="Disable Chromium's OS sandbox (weakens isolation; only where it cannot start).",
+    ),
+]
+FakeMediaDevicesOption = Annotated[
+    bool,
+    typer.Option("--fake-media-devices", help="Use synthetic Chromium camera and microphone."),
+]
 SolveCloudflareOption = Annotated[
     bool,
     typer.Option(
@@ -195,13 +206,7 @@ def open_command(
     headed: Annotated[
         bool, typer.Option("--headed", help="Run the browser with a visible window.")
     ] = False,
-    no_sandbox: Annotated[
-        bool,
-        typer.Option(
-            "--no-sandbox",
-            help="Disable Chromium's OS sandbox (weakens isolation; only where it cannot start).",
-        ),
-    ] = False,
+    no_sandbox: NoSandboxOption = False,
     proxy: Annotated[
         str | None,
         typer.Option(
@@ -224,10 +229,7 @@ def open_command(
             ),
         ),
     ] = None,
-    fake_media_devices: Annotated[
-        bool,
-        typer.Option("--fake-media-devices", help="Use synthetic Chromium camera and microphone."),
-    ] = False,
+    fake_media_devices: FakeMediaDevicesOption = False,
     decline_cookies: Annotated[
         bool,
         typer.Option(
@@ -373,13 +375,9 @@ def list_command(format: FormatOption = "human") -> None:
     if output_format == "json":
         print_json({"sessions": sessions})
         return
-    table = Table(title="WebSkrap Browser Sessions")
-    table.add_column("Session")
-    table.add_column("Running")
-    table.add_column("PID")
-    table.add_column("Port")
-    table.add_column("Sandbox")
-    table.add_column("Proxy")
+    table = Table(
+        "Session", "Running", "PID", "Port", "Sandbox", "Proxy", title="WebSkrap Browser Sessions"
+    )
     for entry in sessions:
         sandbox = entry["chromium_sandbox"]
         table.add_row(
@@ -761,32 +759,20 @@ def mouse_command(
 ) -> None:
     """Use mouse coordinates from a fresh view; reobserve after page changes."""
     output_format = parse_output_format(format)
+    opts: dict[str, Any] = {
+        "end_x": end_x,
+        "end_y": end_y,
+        "delta_x": delta_x,
+        "delta_y": delta_y,
+        "button": button,
+    }
     try:
-        actions.validate_mouse(
-            action,
-            x,
-            y,
-            end_x=end_x,
-            end_y=end_y,
-            delta_x=delta_x,
-            delta_y=delta_y,
-            button=button,
-        )
+        actions.validate_mouse(action, x, y, **opts)
     except WebSkrapError as exc:
         fail(exc, output_format)
     result = _run_page_command(
         session,
-        lambda page: actions.mouse_action(
-            page,
-            action,
-            x,
-            y,
-            end_x=end_x,
-            end_y=end_y,
-            delta_x=delta_x,
-            delta_y=delta_y,
-            button=button,
-        ),
+        lambda page: actions.mouse_action(page, action, x, y, **opts),
         output_format,
         timeout_ms=timeout_ms,
     )

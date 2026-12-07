@@ -3,16 +3,10 @@
 from __future__ import annotations
 
 import json
-import math
-from pathlib import Path
 from typing import Any
 
 from webskrap.browser import navigation
-from webskrap.config.models import (
-    ElementState,
-    LoadState,
-    WaitUntil,
-)
+from webskrap.config.models import ElementState, LoadState
 from webskrap.driver import cdp_dom, cdp_session, keyboard, text_search
 from webskrap.driver import snapshot as cdp_snapshot
 from webskrap.driver.cdp import CDPPage
@@ -27,6 +21,12 @@ page_state = cdp_session.page_state
 read_text = cdp_session.read_text
 view = cdp_session.view
 viewport = cdp_session.viewport
+goto = navigation.goto
+HISTORY_METHODS = cdp_session.HISTORY_METHODS
+history = cdp_session.history
+mouse_action = cdp_session.mouse_action
+screenshot = cdp_session.screenshot
+validate_mouse = cdp_session.validate_mouse
 
 DEFAULT_ACTION_TIMEOUT_MS = 10_000.0
 
@@ -78,139 +78,6 @@ async def element_action(page: CDPPage, action: str, target: str, values: list[s
     await cdp_dom.element_action(page, action, target, arguments)
 
 
-def validate_mouse(
-    action: str,
-    x: float,
-    y: float,
-    *,
-    end_x: float | None = None,
-    end_y: float | None = None,
-    delta_x: float = 0,
-    delta_y: float = 0,
-    button: str = "left",
-) -> None:
-    """Reject invalid or ignored mouse arguments before connecting or acting."""
-    reason = None
-    if action not in {"click", "dblclick", "move", "scroll", "drag"}:
-        reason = "mouse action must be click, dblclick, move, scroll, or drag"
-    elif button not in {"left", "middle", "right"}:
-        reason = "button must be left, middle, or right"
-    elif action in {"move", "scroll"} and button != "left":
-        reason = "button is only used with click, dblclick, or drag"
-    elif any(
-        not math.isfinite(value)
-        for value in (x, y, end_x, end_y, delta_x, delta_y)
-        if value is not None
-    ):
-        reason = "mouse coordinates and deltas must be finite"
-    elif x < 0 or y < 0:
-        reason = "mouse coordinates must be non-negative"
-    elif action == "drag" and (end_x is None or end_y is None):
-        reason = "drag requires end_x and end_y"
-    elif action != "drag" and (end_x is not None or end_y is not None):
-        reason = "end_x and end_y are only used with drag"
-    elif action != "scroll" and (delta_x != 0 or delta_y != 0):
-        reason = "delta_x and delta_y are only used with scroll"
-    elif action == "scroll" and delta_x == 0 and delta_y == 0:
-        reason = "scroll requires a non-zero delta_x or delta_y"
-    if reason is not None:
-        raise WebSkrapError(reason, code=ErrorCode.USAGE)
-
-
-async def mouse_action(
-    page: CDPPage,
-    action: str,
-    x: float,
-    y: float,
-    *,
-    end_x: float | None = None,
-    end_y: float | None = None,
-    delta_x: float = 0,
-    delta_y: float = 0,
-    button: str = "left",
-) -> dict[str, Any]:
-    """Send trusted mouse input at viewport CSS coordinates from a fresh view.
-
-    Scroll targets the element under (x, y), including nested scroll areas.
-    Coordinate clicks hit whatever is visible there; prefer element_action
-    when a ref or selector identifies the intended element.
-    """
-    validate_mouse(
-        action,
-        x,
-        y,
-        end_x=end_x,
-        end_y=end_y,
-        delta_x=delta_x,
-        delta_y=delta_y,
-        button=button,
-    )
-    geometry = await viewport(page)
-    points = [(x, y)]
-    if end_x is not None and end_y is not None:
-        points.append((end_x, end_y))
-    if any(not (0 <= px < geometry["width"] and 0 <= py < geometry["height"]) for px, py in points):
-        msg = "mouse coordinates are outside the viewport; take a fresh view before acting"
-        raise WebSkrapError(msg, code=ErrorCode.USAGE)
-    return await cdp_session.mouse_action(
-        page,
-        action,
-        x,
-        y,
-        end_x=end_x,
-        end_y=end_y,
-        delta_x=delta_x,
-        delta_y=delta_y,
-        button=button,
-    )
-
-
-async def goto(
-    page: CDPPage,
-    url: str,
-    wait_until: WaitUntil,
-    *,
-    decline_cookies: bool = False,
-    solve_cloudflare: bool = False,
-    solve_datadome: bool = False,
-    solve_perimeterx: bool = False,
-    solve_recaptcha: bool = False,
-) -> dict[str, Any]:
-    """Navigate ``page`` to ``url`` and return its status and state.
-
-    ``blocked`` reports a recognized challenge or block page (or None)
-    without raising. With ``solve_cloudflare``, Cloudflare's Turnstile
-    checkbox is clicked first; with ``solve_datadome``, DataDome's slider is
-    dragged; with ``solve_perimeterx``, HUMAN's Press & Hold button is held;
-    with ``solve_recaptcha``, a reCAPTCHA v2 or hCaptcha checkbox is clicked.
-    With ``decline_cookies``, a consent notice is
-    dismissed and ``cookie_notice_declined`` reports the strategy, as fetch
-    does.
-    """
-    return await navigation.goto(
-        page,
-        url,
-        wait_until,
-        decline_cookies=decline_cookies,
-        solve_cloudflare=solve_cloudflare,
-        solve_datadome=solve_datadome,
-        solve_perimeterx=solve_perimeterx,
-        solve_recaptcha=solve_recaptcha,
-    )
-
-
-#: History commands :func:`history` accepts, named after the 2.x Playwright methods.
-HISTORY_METHODS = ("go_back", "go_forward", "reload")
-
-
-async def history(page: CDPPage, method: str) -> dict[str, Any]:
-    """Run a :data:`HISTORY_METHODS` command and return the page state after it."""
-    if method not in HISTORY_METHODS:
-        msg = f"history method must be one of {', '.join(HISTORY_METHODS)}"
-        raise WebSkrapError(msg, code=ErrorCode.USAGE)
-    return await cdp_session.history(page, method)
-
-
 async def solve_captcha(page: CDPPage) -> dict[str, Any]:
     """Click the reCAPTCHA v2 or hCaptcha checkbox on ``page``; return the state.
 
@@ -226,28 +93,6 @@ async def press(page: CDPPage, key: str) -> dict[str, Any]:
     """Press ``key`` (e.g. ``Enter`` or ``Control+a``); return the page state."""
     await keyboard.press(page, key)
     return await page_state(page)
-
-
-async def screenshot(
-    page: CDPPage, path: Path, *, full_page: bool, target: str | None = None
-) -> dict[str, Any]:
-    """Write a PNG to ``path``; return the page state plus ``path``.
-
-    ``target`` (a CSS selector or snapshot ref, iframe refs included)
-    captures only that element's bounding box, reported as ``clip``.
-
-    Raises:
-        WebSkrapError: ``usage`` when ``target`` is combined with ``full_page``.
-    """
-    if target is not None and not target.strip():
-        raise WebSkrapError("target cannot be blank", code=ErrorCode.USAGE)
-    if target is not None and full_page:
-        raise WebSkrapError("pass either a target or full_page, not both", code=ErrorCode.USAGE)
-    clip = await cdp_session.screenshot(page, path, full_page=full_page, target=target)
-    result = {**await page_state(page), "path": str(path)}
-    if clip is not None:
-        result["clip"] = clip
-    return result
 
 
 async def snapshot(
@@ -304,16 +149,8 @@ def wait_condition(
             on two things at once has no obvious meaning -- neither "both" nor
             "either" is what a caller who passed two by accident wanted.
     """
-    requested = [
-        name
-        for name, value in (
-            ("text", text),
-            ("text_gone", text_gone),
-            ("selector", selector),
-            ("load_state", load_state),
-        )
-        if value is not None
-    ]
+    conditions = dict(text=text, text_gone=text_gone, selector=selector, load_state=load_state)
+    requested = [name for name, value in conditions.items() if value is not None]
     if len(requested) != 1:
         msg = (
             "wait takes exactly one of text, text_gone, selector or load_state; "
@@ -353,9 +190,6 @@ async def wait_for(
     Returns:
         ``{"url", "title", "matched"}``, where ``matched`` names the condition.
     """
-    # wait_condition has already established that exactly one of these is set,
-    # so these run as a chain of one; separate ifs keep each branch's argument
-    # narrowed to a non-None type without an assert or a cast.
     condition = wait_condition(text, text_gone, selector, load_state)
     return await cdp_session.wait_for(
         page,

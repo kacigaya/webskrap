@@ -32,12 +32,12 @@ from uuid import uuid4
 from webskrap.driver.cdp import CDPError, CDPPage
 from webskrap.driver.human import MAX_WHEEL_BATCHES, VIEW_MARGIN, bezier_path, click_point, uniform
 from webskrap.driver.keyboard import key_events
+from webskrap.driver.polling import _POLL_S
 from webskrap.errors import ErrorCode, WebSkrapError
 
 #: What a ref looks like: an optional ``f`` and frame key for iframe content,
 #: then ``e`` and Chromium's backend node id.
 REF_PATTERN = re.compile(r"^(?:f(\d+))?e(\d+)$")
-_POLL_S = 0.1
 #: ``force`` for a held mouse button. CDP's default of 0 reaches pages as
 #: ``PointerEvent.pressure`` 0, but a real mouse with a button down reports
 #: 0.5, as the Pointer Events spec asks of devices without pressure sensing.
@@ -151,9 +151,8 @@ async def frames(page: CDPPage) -> list[Frame]:
     coordinates. Frames whose owner cannot be measured (detached, hidden)
     are left out, since nothing in them can be clicked.
     """
-    found: list[Frame] = []
     tree = await page.send("Page.getFrameTree")
-    found.append(Frame(page, page, tree["frameTree"]["frame"].get("url", "")))
+    found = [Frame(page, page, tree["frameTree"]["frame"].get("url", ""))]
     await _add_child_frames(page, page, tree["frameTree"], 0.0, 0.0, found)
     targets = page.iframe_targets
     if targets is None:
@@ -340,22 +339,39 @@ async def _find(frame: Frame, target: str, group: str) -> list[_Element]:
     when a navigation destroyed the old one.
     """
     page = frame.page
-    for attempt in range(2):
-        world = await page.shared_world()
-        try:
-            elements = await _find_in(page, target, group, world)
-        except CDPError as exc:
-            if attempt == 0 and _context_gone(exc):
-                page.forget_world()
-                continue
+    world = await page.shared_world()
+    try:
+        elements = await _find_in(page, target, group, world)
+    except CDPError as exc:
+        if not _context_gone(exc):
             raise
-        if frame.owner is not None:
-            for element in elements:
-                element.input_page = frame.top
-                element.offset = (frame.offset_x, frame.offset_y)
-                element.frame_id = page.target_id
-        return elements
-    raise AssertionError("unreachable")
+        page.forget_world()
+        elements = await _find_in(page, target, group, await page.shared_world())
+    if frame.owner is not None:
+        for element in elements:
+            element.input_page = frame.top
+            element.offset = (frame.offset_x, frame.offset_y)
+            element.frame_id = page.target_id
+    return elements
+
+
+async def _evaluate(page: CDPPage, expression: str, world: int, group: str) -> dict[str, Any]:
+    """Evaluate ``expression`` in ``world``, keeping its result object in ``group``."""
+    params = {"expression": expression, "contextId": world, "returnByValue": False}
+    return await page.send("Runtime.evaluate", {**params, "objectGroup": group})
+
+
+async def _indexed(page: CDPPage, array_id: str) -> dict[int, dict[str, Any]]:
+    """Return the indexed values of the remote array ``array_id``, keyed by index."""
+    # Properties of a grouped object belong to the same group.
+    properties = await page.send(
+        "Runtime.getProperties", {"objectId": array_id, "ownProperties": True}
+    )
+    return {
+        int(item["name"]): item["value"]
+        for item in properties["result"]
+        if item["name"].isdigit() and "value" in item
+    }
 
 
 async def _find_in(page: CDPPage, target: str, group: str, world: int) -> list[_Element]:
@@ -382,26 +398,14 @@ async def _find_in(page: CDPPage, target: str, group: str, world: int) -> list[_
         ):
             raise _stale(target)
         return [element]
-    result = await page.send(
-        "Runtime.evaluate",
-        {
-            "expression": f"[...document.querySelectorAll({json.dumps(target)})]",
-            "contextId": world,
-            "returnByValue": False,
-            "objectGroup": group,
-        },
-    )
+    expression = f"[...document.querySelectorAll({json.dumps(target)})]"
+    result = await _evaluate(page, expression, world, group)
     if "exceptionDetails" in result:
         msg = f"'{target}' is not a valid CSS selector (targets are CSS selectors or snapshot refs)"
         raise WebSkrapError(msg, code=ErrorCode.USAGE)
-    # Properties of a grouped object belong to the same group.
-    properties = await page.send(
-        "Runtime.getProperties", {"objectId": result["result"]["objectId"], "ownProperties": True}
-    )
+    items = await _indexed(page, result["result"]["objectId"])
     return [
-        _Element(page, item["value"]["objectId"], target)
-        for item in properties["result"]
-        if item["name"].isdigit() and "objectId" in item.get("value", {})
+        _Element(page, value["objectId"], target) for value in items.values() if "objectId" in value
     ]
 
 
@@ -454,10 +458,7 @@ async def _actionable(
 async def _box(element: _Element, *, recover: bool = False) -> dict[str, float]:
     box = await element.call(_BOX_FUNCTION)
     if recover and (not box or box["width"] <= 0 or box["height"] <= 0):
-        if element.frame_id is not None:
-            await _scroll_frame_element(element)
-        else:
-            await element.call(_SCROLL_FUNCTION)
+        await _scroll_frame_element(element)
         await asyncio.sleep(uniform(0.3, 0.6))
         box = await element.call(_BOX_FUNCTION)
     if not box or box["width"] <= 0 or box["height"] <= 0:
@@ -482,10 +483,7 @@ async def element_clip(page: CDPPage, target: str) -> dict[str, float]:
     """
     async with _object_group(page) as group:
         element = await _actionable(page, target, group, page.default_timeout_s, enabled=False)
-        if element.frame_id is not None:
-            await _scroll_frame_element(element)
-        else:
-            await element.call(_SCROLL_FUNCTION)
+        await _scroll_frame_element(element)
         box = await _box(element)
     left, top = box["x"] + element.offset[0], box["y"] + element.offset[1]
     right, bottom = left + box["width"], top + box["height"]
@@ -588,8 +586,10 @@ async def _scroll_into_view(element: _Element) -> None:
 
 
 async def _scroll_frame_element(element: _Element) -> None:
-    """Scroll a frame element into view, then measure its frame's offset again."""
+    """Scroll ``element`` into view; for a frame element, measure its frame's offset again."""
     await element.call(_SCROLL_FUNCTION)
+    if element.frame_id is None:
+        return
     for frame in await frames(element.input_page):
         if frame.page.target_id == element.frame_id:
             element.offset = (frame.offset_x, frame.offset_y)
@@ -628,13 +628,19 @@ async def _human_pointer(element: _Element, *, click_count: int = 0) -> None:
         if not await element.call(_HIT_TEST_FUNCTION, frame_x, frame_y):
             msg = f"another element covers the click point of: {element.description}"
             raise WebSkrapError(msg, code=ErrorCode.USAGE)
-        press = {"x": x, "y": y, "button": "left", "clickCount": count}
-        await page.send(
-            "Input.dispatchMouseEvent",
-            {"type": "mousePressed", "buttons": 1, "force": MOUSE_PRESSED_FORCE, **press},
-        )
-        await asyncio.sleep(uniform(60, 140) / 1000)
-        await page.send("Input.dispatchMouseEvent", {"type": "mouseReleased", **press})
+        await click_at(page, x, y, count, uniform(60, 140) / 1000)
+
+
+async def click_at(page: CDPPage, x: float, y: float, count: int, hold_s: float = 0.0) -> None:
+    """Press and release the left button at (x, y), holding it ``hold_s`` seconds."""
+    press = {"x": x, "y": y, "button": "left", "clickCount": count}
+    await page.send(
+        "Input.dispatchMouseEvent",
+        {"type": "mousePressed", "buttons": 1, "force": MOUSE_PRESSED_FORCE, **press},
+    )
+    if hold_s:
+        await asyncio.sleep(hold_s)
+    await page.send("Input.dispatchMouseEvent", {"type": "mouseReleased", **press})
 
 
 async def _type(page: CDPPage, text: str) -> None:
@@ -735,34 +741,19 @@ async def query_elements(
     their remote objects are released when the block ends. The script runs in
     a fresh isolated world, so the page cannot see or patch it.
     """
-    async with _object_group(frame.page) as group:
-        world = await frame.page.isolated_world()
-        result = await frame.page.send(
-            "Runtime.evaluate",
-            {
-                "expression": f"({script})({json.dumps(arg)})",
-                "contextId": world,
-                "returnByValue": False,
-                "objectGroup": group,
-            },
-        )
+    page = frame.page
+    async with _object_group(page) as group:
+        world = await page.isolated_world()
+        result = await _evaluate(page, f"({script})({json.dumps(arg)})", world, group)
         if "exceptionDetails" in result or "objectId" not in result.get("result", {}):
             yield []
             return
-        properties = await frame.page.send(
-            "Runtime.getProperties",
-            {"objectId": result["result"]["objectId"], "ownProperties": True},
-        )
+        items = await _indexed(page, result["result"]["objectId"])
+        offset = (frame.offset_x, frame.offset_y)
         yield [
-            _Element(
-                frame.page,
-                item["value"]["objectId"],
-                "element",
-                input_page=frame.top,
-                offset=(frame.offset_x, frame.offset_y),
-            )
-            for item in properties["result"]
-            if item["name"].isdigit() and "objectId" in item.get("value", {})
+            _Element(page, value["objectId"], "element", input_page=frame.top, offset=offset)
+            for value in items.values()
+            if "objectId" in value
         ]
 
 
@@ -795,20 +786,10 @@ async def instant_click(page: CDPPage, target: str, *, click_count: int = 1) -> 
     """
     async with _object_group(page) as group:
         element = await _actionable(page, target, group, page.default_timeout_s, enabled=True)
-        if element.frame_id is not None:
-            await _scroll_frame_element(element)
-        else:
-            await element.call(_SCROLL_FUNCTION)
+        await _scroll_frame_element(element)
         box = await _box(element)
         x = box["x"] + box["width"] / 2 + element.offset[0]
         y = box["y"] + box["height"] / 2 + element.offset[1]
         await _move(element.input_page, x, y)
         for count in range(1, click_count + 1):
-            press = {"x": x, "y": y, "button": "left", "clickCount": count}
-            await element.input_page.send(
-                "Input.dispatchMouseEvent",
-                {"type": "mousePressed", "buttons": 1, "force": MOUSE_PRESSED_FORCE, **press},
-            )
-            await element.input_page.send(
-                "Input.dispatchMouseEvent", {"type": "mouseReleased", **press}
-            )
+            await click_at(element.input_page, x, y, count)

@@ -30,9 +30,10 @@ from contextlib import suppress
 from dataclasses import dataclass, field
 from typing import Any
 
+from webskrap.challenges.turnstile import box, drag, mouse_button
 from webskrap.driver import cdp_dom
 from webskrap.driver.cdp import CDPPage
-from webskrap.driver.human import Box, click_point, content_box, uniform
+from webskrap.driver.human import Box, click_point, uniform
 from webskrap.errors import WebSkrapError
 
 CONTAINER_ID = "px-captcha"
@@ -40,7 +41,6 @@ TIMEOUT_S = 60.0
 HOLD_INTERVAL_S = 8.0
 MAX_HOLDS = 3
 MAX_HOLD_S = 15.0
-_MIN_SIDE = 4.0
 
 
 @dataclass
@@ -135,28 +135,12 @@ async def _box_of(page: CDPPage, node_id: int) -> Box | None:
     return box(model["model"]["content"])
 
 
-def box(quad: list[float]) -> Box | None:
-    """Return a content quad as a box, or None when it is too small to hold."""
-    return content_box(quad, min_side=_MIN_SIDE)
-
-
 async def _hold(page: CDPPage, button: Box, spans: int) -> None:
     """Press ``button`` and hold it until its fill completes, with a tremor."""
     x, y = click_point(button, None)
     await cdp_dom.travel(page, x, y)
     await asyncio.sleep(uniform(0.2, 0.4))
-    press = {"button": "left", "clickCount": 1}
-    await page.send(
-        "Input.dispatchMouseEvent",
-        {
-            "type": "mousePressed",
-            "x": x,
-            "y": y,
-            "buttons": 1,
-            "force": cdp_dom.MOUSE_PRESSED_FORCE,
-            **press,
-        },
-    )
+    await mouse_button(page, "mousePressed", x, y)
     px, py = x, y
     try:
         end = time.monotonic() + MAX_HOLD_S
@@ -164,16 +148,10 @@ async def _hold(page: CDPPage, button: Box, spans: int) -> None:
             await asyncio.sleep(uniform(0.08, 0.25))
             px = min(max(px + uniform(-1.5, 1.5), x - 6), x + 6)
             py = min(max(py + uniform(-1.0, 1.0), y - 4), y + 4)
-            await page.send(
-                "Input.dispatchMouseEvent",
-                {"type": "mouseMoved", "x": px, "y": py, "button": "left", "buttons": 1},
-            )
-            page.pointer = (px, py)
+            await drag(page, px, py)
             now = await measure(page)
             if now is None or now[1] > spans:
                 await asyncio.sleep(uniform(0.2, 0.6))
                 break
     finally:
-        await page.send(
-            "Input.dispatchMouseEvent", {"type": "mouseReleased", "x": px, "y": py, **press}
-        )
+        await mouse_button(page, "mouseReleased", px, py)

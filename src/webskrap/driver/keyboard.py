@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import string
 from typing import Any
 
 from webskrap.driver.cdp import CDPPage
@@ -54,11 +55,7 @@ _US_SHIFT_PAIRS: tuple[tuple[str, str, str, int], ...] = (
 _US_KEYS: dict[str, tuple[str, int, str]] = {
     **{low: (code, key_code, high) for low, high, code, key_code in _US_SHIFT_PAIRS},
     **{high: (code, key_code, high) for _low, high, code, key_code in _US_SHIFT_PAIRS},
-    **{
-        letter: (f"Key{letter.upper()}", ord(letter.upper()), letter.upper())
-        for letter in "abcdefghijklmnopqrstuvwxyz"
-    },
-    **{letter: (f"Key{letter}", ord(letter), letter) for letter in "ABCDEFGHIJKLMNOPQRSTUVWXYZ"},
+    **{key: (f"Key{key.upper()}", ord(key.upper()), key.upper()) for key in string.ascii_letters},
 }
 #: Modifier name: (CDP modifier bit, key code, ``code``).
 _MODIFIERS: dict[str, tuple[int, int, str]] = {
@@ -102,17 +99,8 @@ def key_events(combo: str) -> list[dict[str, Any]]:
     mask = 0
     events: list[dict[str, Any]] = []
     for modifier in modifier_names:
-        bit, modifier_code, modifier_physical = _MODIFIERS[modifier]
-        mask |= bit
-        events.append(
-            {
-                "type": "rawKeyDown",
-                "key": modifier,
-                "code": modifier_physical,
-                "windowsVirtualKeyCode": modifier_code,
-                "modifiers": mask,
-            }
-        )
+        mask |= _MODIFIERS[modifier][0]
+        events.append(_modifier_event("rawKeyDown", modifier, mask))
     if mask & 8 and key in _US_KEYS:
         # Shift turns the key into its US-layout partner: a to A, 1 to !.
         key = text = _US_KEYS[key][2]
@@ -131,18 +119,21 @@ def key_events(combo: str) -> list[dict[str, Any]]:
     up = {name: value for name, value in down.items() if name not in ("text", "unmodifiedText")}
     events.append({**up, "type": "keyUp"})
     for modifier in reversed(modifier_names):
-        bit, modifier_code, modifier_physical = _MODIFIERS[modifier]
-        mask &= ~bit
-        events.append(
-            {
-                "type": "keyUp",
-                "key": modifier,
-                "code": modifier_physical,
-                "windowsVirtualKeyCode": modifier_code,
-                "modifiers": mask,
-            }
-        )
+        mask &= ~_MODIFIERS[modifier][0]
+        events.append(_modifier_event("keyUp", modifier, mask))
     return events
+
+
+def _modifier_event(kind: str, name: str, mask: int) -> dict[str, Any]:
+    """Return a ``kind`` key event for modifier ``name`` with ``mask`` held."""
+    _bit, key_code, code = _MODIFIERS[name]
+    return {
+        "type": kind,
+        "key": name,
+        "code": code,
+        "windowsVirtualKeyCode": key_code,
+        "modifiers": mask,
+    }
 
 
 async def press(page: CDPPage, combo: str) -> None:

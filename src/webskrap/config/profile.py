@@ -129,8 +129,6 @@ class BrowserProfile(BaseModel):
         A locale missing from the language list is a fingerprint mismatch a
         detector can read, so the locale is inserted first when absent.
         """
-        if not self.navigator_languages:
-            self.navigator_languages = [self.locale]
         if self.locale not in self.navigator_languages:
             self.navigator_languages.insert(0, self.locale)
         return self
@@ -138,21 +136,18 @@ class BrowserProfile(BaseModel):
     def accept_language(self) -> str:
         """Return an ``Accept-Language`` header value with descending q-values."""
         languages = self.navigator_languages or [self.locale]
-        weighted = [languages[0]]
-        weighted.extend(
-            f"{language};q={max(0.1, 1 - index * 0.1):.1f}"
-            for index, language in enumerate(languages[1:], start=1)
+        return ",".join(
+            f"{language};q={max(0.1, 1 - index * 0.1):.1f}" if index else language
+            for index, language in enumerate(languages)
         )
-        return ",".join(weighted)
 
     def headers(self) -> dict[str, str]:
         """Return the default request headers, with ``extra_http_headers`` last."""
-        headers = {
+        return {
             "Accept-Language": self.accept_language(),
             "Upgrade-Insecure-Requests": "1",
+            **self.extra_http_headers,
         }
-        headers.update(self.extra_http_headers)
-        return headers
 
 
 def native_profile_env(profile: BrowserProfile) -> dict[str, str]:

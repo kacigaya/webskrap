@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import asyncio
 import time
-from contextlib import suppress
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager, suppress
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
@@ -14,6 +15,7 @@ from anyio import CancelScope
 from webskrap.browser.consent import SETTLED_PAGE_TIMEOUT_MS
 from webskrap.browser.consent import decline_cookies as _decline_cookies
 from webskrap.challenges import (
+    EventRecorder,
     raise_for_challenge,
     record_documents,
     response_headers,
@@ -163,6 +165,20 @@ class WebSkrapSession:
                 "Target.closeTarget", {"targetId": page.target_id}, timeout_s=5
             )
 
+    @asynccontextmanager
+    async def _open_page(
+        self, *, text_only: bool = False
+    ) -> AsyncIterator[tuple[CDPPage, EventRecorder]]:
+        """Yield a new page that records documents, and close it on exit."""
+        page = await self.new_page(text_only=text_only)
+        documents = record_documents(page)
+        try:
+            yield page, documents
+        finally:
+            documents.stop()
+            with CancelScope(shield=True):
+                await self.close_page(page)
+
     async def fetch(
         self,
         url: str,
@@ -241,9 +257,7 @@ class WebSkrapSession:
             raise WebSkrapError("ready_selector cannot be blank", code=ErrorCode.USAGE)
         started = time.perf_counter()
         timeout_s = (timeout_ms or self.config.navigation_timeout_ms) / 1000
-        page = await self.new_page(text_only=text_only and not screenshot)
-        documents = record_documents(page)
-        try:
+        async with self._open_page(text_only=text_only and not screenshot) as (page, documents):
             deadline = time.monotonic() + timeout_s
             response = await page.goto(url, wait_until=wait_until, timeout_s=timeout_s)
             response = await settle(
@@ -252,18 +266,10 @@ class WebSkrapSession:
                 response,
                 wait_until=wait_until,
                 deadline=deadline,
-                solve_cloudflare=(
-                    self.config.solve_cloudflare if solve_cloudflare is None else solve_cloudflare
-                ),
-                solve_datadome=(
-                    self.config.solve_datadome if solve_datadome is None else solve_datadome
-                ),
-                solve_perimeterx=(
-                    self.config.solve_perimeterx if solve_perimeterx is None else solve_perimeterx
-                ),
-                solve_recaptcha=(
-                    self.config.solve_recaptcha if solve_recaptcha is None else solve_recaptcha
-                ),
+                solve_cloudflare=_override(solve_cloudflare, self.config.solve_cloudflare),
+                solve_datadome=_override(solve_datadome, self.config.solve_datadome),
+                solve_perimeterx=_override(solve_perimeterx, self.config.solve_perimeterx),
+                solve_recaptcha=_override(solve_recaptcha, self.config.solve_recaptcha),
             )
             headers = response_headers(response)
             status = response_status(response)
@@ -306,10 +312,6 @@ class WebSkrapSession:
                 links=[Link(**link) for link in state["links"]],
                 links_total=state["links_total"],
             )
-        finally:
-            documents.stop()
-            with CancelScope(shield=True):
-                await self.close_page(page)
 
     async def search(
         self,
@@ -345,9 +347,7 @@ class WebSkrapSession:
         url = search_url(engine, query)
         started = time.perf_counter()
         timeout_s = (timeout_ms or self.config.navigation_timeout_ms) / 1000
-        page = await self.new_page()
-        documents = record_documents(page)
-        try:
+        async with self._open_page() as (page, documents):
             deadline = time.monotonic() + timeout_s
             response = await page.goto(url, wait_until="domcontentloaded", timeout_s=timeout_s)
             # Bing answers a cookie-less session with a head-only interstitial
@@ -373,10 +373,6 @@ class WebSkrapSession:
             )
             declined = await self._decline_after_navigation(page, "domcontentloaded")
             state = await page.evaluate(_EXTRACT_SCRIPT, {"text_only": False, "max_links": None})
-        finally:
-            documents.stop()
-            with CancelScope(shield=True):
-                await self.close_page(page)
         hits = parse_results(engine, state["text"])
         status = response_status(response)
         return SearchResult(
@@ -415,8 +411,7 @@ class WebSkrapSession:
         self, page: CDPPage, wait_until: WaitUntil, *, decline_cookies: bool | None = None
     ) -> str | None:
         """Dismiss a consent notice once ``page`` has navigated, if configured."""
-        enabled = self.config.decline_cookies if decline_cookies is None else decline_cookies
-        if not enabled:
+        if not _override(decline_cookies, self.config.decline_cookies):
             return None
         budget = self.config.decline_cookies_timeout_ms
         if wait_until == "networkidle":
@@ -542,6 +537,11 @@ class _PageTimeout:
 
 def _http_ok(status: int | None) -> bool:
     return status is not None and 200 <= status < 400
+
+
+def _override(value: bool | None, default: bool) -> bool:
+    """Return ``value``, or ``default`` when the caller left it None."""
+    return default if value is None else value
 
 
 async def _wait_visible(

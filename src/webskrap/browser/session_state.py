@@ -11,6 +11,7 @@ import time
 from pathlib import Path
 from typing import Any, BinaryIO
 
+from webskrap.driver.targets import read_json
 from webskrap.errors import ErrorCode, WebSkrapError
 from webskrap.security.paths import secure_directory
 
@@ -144,10 +145,7 @@ def state_path(directory: Path) -> Path:
 
 def read_state(directory: Path) -> dict[str, Any] | None:
     """Return a session's recorded state, or None when missing or unreadable."""
-    try:
-        state = json.loads(state_path(directory).read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return None
+    state = read_json(state_path(directory))
     if not isinstance(state, dict) or "pid" not in state or "port" not in state:
         return None
     return state
@@ -163,10 +161,9 @@ def write_state(directory: Path, state: dict[str, Any]) -> None:
 
 def is_session_dir(path: Path) -> bool:
     """True when ``path`` looks like a session directory this tool manages."""
-    if path.is_symlink():
-        return False
     return (
-        path.is_dir()
+        not path.is_symlink()
+        and path.is_dir()
         and SESSION_NAME_PATTERN.fullmatch(path.name) is not None
         and (state_path(path).exists() or (path / "user-data").is_dir())
     )

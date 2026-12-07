@@ -95,12 +95,9 @@ def _resolve_blocked(hostname: str) -> bool:
     except OSError:
         # Unresolvable here: leave it to the browser, which reports navigation.
         return False
-    addresses = {info[4][0] for info in infos}
-    if not addresses:
-        return False
-    for raw in addresses:
+    for info in infos:
         try:
-            if not ipaddress.ip_address(raw).is_global:
+            if not ipaddress.ip_address(info[4][0]).is_global:
                 return True
         except ValueError:
             return True
@@ -125,11 +122,7 @@ async def reject_private_network(url: str) -> None:
     # Chromium treats backslashes as path separators and decodes host escapes.
     # Check the host it will contact, not urllib's literal authority.
     hostname = unquote(urlsplit(url.replace("\\", "/")).hostname or "")
-    if _host_is_blocked_literal(hostname):
-        blocked = True
-    else:
-        blocked = await asyncio.to_thread(_resolve_blocked, hostname)
-    if blocked:
+    if _host_is_blocked_literal(hostname) or await asyncio.to_thread(_resolve_blocked, hostname):
         msg = (
             f"invalid URL '{url}': private or local hosts are blocked. "
             f"Set {PRIVATE_NET_ENV}=1 to allow them."

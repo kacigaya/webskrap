@@ -45,6 +45,7 @@ BlockKind = Literal["challenge", "block"]
 INTERSTITIAL_TIMEOUT_S = 15.0
 RELOAD_GRACE_S = 10.0
 _POLL_S = 0.25
+_PROVIDERS = ("DataDome", "Cloudflare", "Akamai", "Fastly", "PerimeterX", "reCAPTCHA", "hCaptcha")
 
 
 class ScriptRunner(Protocol):
@@ -266,18 +267,7 @@ async def detect(
     if not isinstance(found, dict):
         return None
     provider, kind = found.get("provider"), found.get("kind")
-    if provider not in (
-        "DataDome",
-        "Cloudflare",
-        "Akamai",
-        "Fastly",
-        "PerimeterX",
-        "reCAPTCHA",
-        "hCaptcha",
-    ) or kind not in (
-        "challenge",
-        "block",
-    ):
+    if provider not in _PROVIDERS or kind not in ("challenge", "block"):
         return None
     detection = Detection(provider, kind, reloads=bool(found.get("reloads")))
     if provider == "DataDome" and isinstance(page, CDPPage):
@@ -412,10 +402,18 @@ async def settle(
     # goto answered for, whose headers would keep reporting the interstitial.
     current_loader, document = _main_document(events, page.target_id)
     current = document if document is not None else response
-    checkbox: Checkbox | None = None
-    slider: Slider | None = None
-    hold: Hold | None = None
-    tick: Tick | None = None
+    kinds: dict[Detection | None, type[Checkbox | Slider | Hold | Tick]] = {
+        Detection(provider, "challenge"): kind
+        for provider, kind, enabled in (
+            ("Cloudflare", Checkbox, solve_cloudflare),
+            ("DataDome", Slider, solve_datadome),
+            ("PerimeterX", Hold, solve_perimeterx),
+            ("reCAPTCHA", Tick, solve_recaptcha),
+            ("hCaptcha", Tick, solve_recaptcha),
+        )
+        if enabled
+    }
+    solvers: dict[type, Checkbox | Slider | Hold | Tick] = {}
     widget_loader: str | None = None
     clear_since: float | None = None
     while True:
@@ -426,19 +424,9 @@ async def settle(
         except CDPError:
             found = Detection("", "challenge", reloads=True)  # the document is being replaced
         waiting = found is not None and found.reloads
-        solver: Checkbox | Slider | Hold | Tick | None = None
-        if solve_cloudflare and found == Detection("Cloudflare", "challenge"):
-            solver = checkbox = checkbox or Checkbox(page)
-        elif solve_datadome and found == Detection("DataDome", "challenge"):
-            solver = slider = slider or Slider(page)
-        elif solve_perimeterx and found == Detection("PerimeterX", "challenge"):
-            solver = hold = hold or Hold(page)
-        elif solve_recaptcha and found in (
-            Detection("reCAPTCHA", "challenge"),
-            Detection("hCaptcha", "challenge"),
-        ):
-            solver = tick = tick or Tick(page)
-        if solver is not None:
+        kind = kinds.get(found)
+        if kind is not None:
+            solver = solvers[kind] = solvers.get(kind) or kind(page)
             attempts = solver.attempts
             await solver.step()
             if solver.seen:

@@ -31,10 +31,10 @@ from dataclasses import dataclass, field
 from typing import Any
 from urllib.parse import urlsplit
 
-from webskrap.challenges.turnstile import click, wander
+from webskrap.challenges.turnstile import box, click, isolated_frames, shift, wander
 from webskrap.driver import cdp_dom
 from webskrap.driver.cdp import CDPPage
-from webskrap.driver.human import Box, content_box, uniform
+from webskrap.driver.human import Box, uniform
 from webskrap.errors import WebSkrapError
 
 TIMEOUT_S = 60.0
@@ -43,7 +43,6 @@ MAX_CLICKS = 2
 CHECK_TIMEOUT_S = 15.0
 DRAW_WAIT_S = 5.0
 WANDER_S = (1.0, 2.5)
-_MIN_SIDE = 4.0
 _OFF_SCREEN = -1000.0
 _RECAPTCHA_HOSTS = ("www.google.com", "www.recaptcha.net")
 _RECAPTCHA_PATH = re.compile(r"^/recaptcha/(api2|enterprise)/(anchor|bframe)$")
@@ -161,15 +160,9 @@ async def locate(page: CDPPage) -> Widget | None:
 
     A provider's challenge frame counts as open once it is on screen.
     """
-    try:
-        frames = await cdp_dom.frames(page)
-    except WebSkrapError:
-        return None
     widget: Widget | None = None
     challenged = False
-    for frame in frames:
-        if frame.owner is None or frame.page.session_id == page.session_id:
-            continue
+    for frame in await isolated_frames(page):
         provider = provider_of(frame.url)
         if provider is None:
             continue
@@ -181,9 +174,7 @@ async def locate(page: CDPPage) -> Widget | None:
             continue
         found = await _checkbox_in(frame.page)
         if found is not None and widget.box is None:
-            box, checked = found
-            moved: Box = {**box, "x": box["x"] + frame.offset_x, "y": box["y"] + frame.offset_y}
-            widget = Widget(provider, moved, checked, False)
+            widget = Widget(provider, shift(found[0], frame), found[1], False)
     if widget is not None:
         widget.challenged = challenged
     return widget
@@ -229,8 +220,3 @@ async def _checkbox_in(frame: CDPPage) -> tuple[Box, bool] | None:
         return None
     names = dict(zip(attributes[::2], attributes[1::2], strict=False))
     return drawn, names.get("aria-checked") == "true"
-
-
-def box(quad: list[float]) -> Box | None:
-    """Return a content quad as a box, or None when it is too small to click."""
-    return content_box(quad, min_side=_MIN_SIDE)

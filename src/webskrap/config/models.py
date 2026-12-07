@@ -243,18 +243,17 @@ class SessionConfig(BaseModel):
             ValueError: If any flag matches :data:`BLOCKED_LAUNCH_ARGS`.
         """
         for arg in value:
-            for blocked in BLOCKED_LAUNCH_ARGS:
-                if blocked.endswith("-"):
-                    matched = arg.startswith(blocked)
-                else:
-                    matched = arg == blocked or arg.startswith(f"{blocked}=")
-                if matched:
-                    msg = (
-                        f"launch argument '{arg}' is blocked: it weakens isolation, "
-                        "loads outside code, or opens remote debugging. Use the "
-                        "explicit chromium_sandbox switch instead."
-                    )
-                    raise ValueError(msg)
+            name = arg.split("=", 1)[0]
+            if any(
+                arg.startswith(blocked) if blocked.endswith("-") else name == blocked
+                for blocked in BLOCKED_LAUNCH_ARGS
+            ):
+                msg = (
+                    f"launch argument '{arg}' is blocked: it weakens isolation, "
+                    "loads outside code, or opens remote debugging. Use the "
+                    "explicit chromium_sandbox switch instead."
+                )
+                raise ValueError(msg)
         return value
 
     @property
@@ -267,25 +266,50 @@ class SessionConfig(BaseModel):
 
         Caller-supplied ``launch_args`` win: a flag already present there is
         not added again by the automation, screen, WebRTC, fingerprint or
-        language helpers. ``--no-sandbox`` is added only when
+        language flags. ``--no-sandbox`` is added only when
         ``chromium_sandbox`` is False. Given a ``profile`` that
         :meth:`uses_native_profile`, its languages come from
         ``--accept-lang``. Proxy and certificate flags are included.
         """
+        args: list[str] = []
+        # A debugging channel makes Chromium report navigator.webdriver=true,
+        # an instant tell for detectors like DataDome. Skipped if the caller
+        # already passed a --disable-blink-features flag.
+        if not self._caller_has("--disable-blink-features"):
+            args.append("--disable-blink-features=AutomationControlled")
         native_profile = profile if profile is not None and self.uses_native_profile() else None
-        args = (
-            self._automation_args()
-            + self._accept_lang_args(native_profile)
-            + self._screen_args()
-            + self._headless_pointer_args()
-            + self._sandbox_args()
-            + self._reduced_fingerprint_surface_args()
-            + self._fake_media_args()
-            + self._device_scale_args()
-            + self._gpu_args()
-            + self._webrtc_ip_handling_args()
-            + list(self.launch_args)
-        )
+        if native_profile is not None and not self._caller_has("--accept-lang"):
+            args.append(f"--accept-lang={','.join(native_profile.navigator_languages)}")
+        args += self._screen_args()
+        # Headless Chromium has no input devices, so it reports hover "none"
+        # and a coarse pointer, which no desktop browser does. Declare a mouse,
+        # as Playwright did, unless the caller set its own blink settings.
+        if self.launch_headless and not self._caller_has("--blink-settings"):
+            args.append(
+                "--blink-settings=primaryHoverType=2,availableHoverTypes=2,"
+                "primaryPointerType=4,availablePointerTypes=4"
+            )
+        if not self.chromium_sandbox:
+            args += self._unset("--no-sandbox")
+        if self.reduce_fingerprint_surface:
+            args += self._unset("--disable-webgl", "--disable-reading-from-canvas")
+        if self.fake_media_devices:
+            args += self._unset("--use-fake-device-for-media-stream")
+        scale_flag = "--force-device-scale-factor"
+        if self.device_scale_factor is not None and not self._caller_has(scale_flag):
+            args.append(f"{scale_flag}={self.device_scale_factor:g}")
+        # A caller choosing their own GL implementation keeps it.
+        # --ignore-gpu-blocklist: Chromium blocklists software Vulkan
+        # drivers and would otherwise leave WebGL unavailable.
+        if self.gpu is GpuBackend.MESA and not self._caller_has("--use-gl", "--use-angle"):
+            args += ["--use-gl=angle", "--use-angle=vulkan", "--ignore-gpu-blocklist"]
+        # Chromium requires the policy value and an explicit force flag for the
+        # process-level WebRTC IP handling override to apply in Chrome.
+        if (policy := self.effective_webrtc_ip_handling_policy()) is not None:
+            args += self._unset(
+                f"--webrtc-ip-handling-policy={policy}", "--force-webrtc-ip-handling-policy"
+            )
+        args += self.launch_args
         if self.proxy is not None:
             args.append(f"--proxy-server={self.proxy.server}")
             if self.proxy.bypass:
@@ -382,40 +406,14 @@ class SessionConfig(BaseModel):
             commands.append(("Network.setExtraHTTPHeaders", {"headers": headers}))
         return commands
 
-    def _accept_lang_args(self, profile: BrowserProfile | None) -> list[str]:
-        if profile is None or any(a.startswith("--accept-lang") for a in self.launch_args):
-            return []
-        return [f"--accept-lang={','.join(profile.navigator_languages)}"]
+    def _caller_has(self, *prefixes: str) -> bool:
+        """True when a ``launch_args`` entry starts with one of ``prefixes``."""
+        return any(a.startswith(prefixes) for a in self.launch_args)
 
-    def _headless_pointer_args(self) -> list[str]:
-        # Headless Chromium has no input devices, so it reports hover "none"
-        # and a coarse pointer, which no desktop browser does. Declare a mouse,
-        # as Playwright did, unless the caller set its own blink settings.
-        if not self.launch_headless or any(
-            a.startswith("--blink-settings") for a in self.launch_args
-        ):
-            return []
-        return [
-            "--blink-settings=primaryHoverType=2,availableHoverTypes=2,"
-            "primaryPointerType=4,availablePointerTypes=4"
-        ]
-
-    def _sandbox_args(self) -> list[str]:
-        """Return the sandbox opt-out flag when sandboxing is disabled."""
-        if self.chromium_sandbox:
-            return []
-        if any(a == "--no-sandbox" or a.startswith("--no-sandbox=") for a in self.launch_args):
-            return []
-        return ["--no-sandbox"]
-
-    def _automation_args(self) -> list[str]:
-        # A debugging channel makes Chromium report navigator.webdriver=true,
-        # an instant tell for detectors like DataDome. Skipped if the caller
-        # already passed a --disable-blink-features flag.
-        flag = "--disable-blink-features=AutomationControlled"
-        if any(a.startswith("--disable-blink-features") for a in self.launch_args):
-            return []
-        return [flag]
+    def _unset(self, *args: str) -> list[str]:
+        """Return the ``args`` whose flag name ``launch_args`` does not already set."""
+        names = {a.split("=", 1)[0] for a in self.launch_args}
+        return [arg for arg in args if arg.split("=", 1)[0] not in names]
 
     def uses_virtual_display(self) -> bool:
         """True when this session runs headed on a private virtual display."""
@@ -438,10 +436,7 @@ class SessionConfig(BaseModel):
             return []
         width, height = self.headless_screen.width, self.headless_screen.height
         insets, (window_width, window_height, x, y) = self._window_geometry(width, height)
-        candidates = {
-            "--window-size": f"--window-size={window_width},{window_height}",
-            "--window-position": f"--window-position={x},{y}",
-        }
+        args = [f"--window-size={window_width},{window_height}", f"--window-position={x},{y}"]
         if not self.virtual_display:
             # Headless-only flag defining a screen at 0,0, in physical pixels
             # while the window size stays in CSS pixels. Under a virtual
@@ -449,12 +444,8 @@ class SessionConfig(BaseModel):
             scale = self.device_scale_factor or 1
             area = "".join(f" {key}={round(value * scale)}" for key, value in insets.items())
             size = f"{round(width * scale)}x{round(height * scale)}"
-            candidates["--screen-info"] = f"--screen-info={{{size}{area}}}"
-        return [
-            arg
-            for prefix, arg in candidates.items()
-            if not any(a.startswith(prefix) for a in self.launch_args)
-        ]
+            args.append(f"--screen-info={{{size}{area}}}")
+        return [arg for arg in args if not self._caller_has(arg.split("=", 1)[0])]
 
     def _window_geometry(
         self, width: int, height: int
@@ -477,15 +468,8 @@ class SessionConfig(BaseModel):
         left = min(panel.get("workAreaLeft", 0), width - 1)
         top = min(panel.get("workAreaTop", 0), height - 1)
         bottom = min(panel.get("workAreaBottom", 0), height - 1 - top)
-        insets = {
-            key: value
-            for key, value in (
-                ("workAreaLeft", left),
-                ("workAreaTop", top),
-                ("workAreaBottom", bottom),
-            )
-            if key in panel
-        }
+        values = {"workAreaLeft": left, "workAreaTop": top, "workAreaBottom": bottom}
+        insets = {key: value for key, value in values.items() if key in panel}
         area_width, area_height = width - left, height - top - bottom
         if seed[1] % 2:
             return insets, (area_width, area_height, left, top)
@@ -503,61 +487,6 @@ class SessionConfig(BaseModel):
         its direct public address over UDP, which is the leak a proxy is meant
         to prevent, so non-proxied UDP is disabled.
         """
-        if self.webrtc_ip_handling_policy is not None:
-            return self.webrtc_ip_handling_policy
-        if self.proxy is not None:
+        if self.webrtc_ip_handling_policy is None and self.proxy is not None:
             return "disable_non_proxied_udp"
-        return None
-
-    def _webrtc_ip_handling_args(self) -> list[str]:
-        # Chromium requires the policy value and an explicit force flag for the
-        # process-level WebRTC IP handling override to apply in Chrome.
-        policy = self.effective_webrtc_ip_handling_policy()
-        if policy is None:
-            return []
-        candidates = {
-            "--webrtc-ip-handling-policy": f"--webrtc-ip-handling-policy={policy}",
-            "--force-webrtc-ip-handling-policy": "--force-webrtc-ip-handling-policy",
-        }
-        return [
-            arg
-            for prefix, arg in candidates.items()
-            if not any(a == prefix or a.startswith(f"{prefix}=") for a in self.launch_args)
-        ]
-
-    def _gpu_args(self) -> list[str]:
-        # A caller choosing their own GL implementation keeps it.
-        if any(a.startswith(("--use-gl", "--use-angle")) for a in self.launch_args):
-            return []
-        if self.gpu is GpuBackend.MESA:
-            # --ignore-gpu-blocklist: Chromium blocklists software Vulkan
-            # drivers and would otherwise leave WebGL unavailable.
-            return ["--use-gl=angle", "--use-angle=vulkan", "--ignore-gpu-blocklist"]
-        return []
-
-    def _reduced_fingerprint_surface_args(self) -> list[str]:
-        if not self.reduce_fingerprint_surface:
-            return []
-        candidates = {
-            "--disable-webgl": "--disable-webgl",
-            "--disable-reading-from-canvas": "--disable-reading-from-canvas",
-        }
-        return [
-            arg
-            for prefix, arg in candidates.items()
-            if not any(a == prefix or a.startswith(f"{prefix}=") for a in self.launch_args)
-        ]
-
-    def _device_scale_args(self) -> list[str]:
-        flag = "--force-device-scale-factor"
-        if self.device_scale_factor is None or any(a.startswith(flag) for a in self.launch_args):
-            return []
-        return [f"{flag}={self.device_scale_factor:g}"]
-
-    def _fake_media_args(self) -> list[str]:
-        flag = "--use-fake-device-for-media-stream"
-        if not self.fake_media_devices:
-            return []
-        if any(a == flag or a.startswith(f"{flag}=") for a in self.launch_args):
-            return []
-        return [flag]
+        return self.webrtc_ip_handling_policy

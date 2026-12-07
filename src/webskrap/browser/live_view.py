@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import json
 import math
 import secrets
 from collections import deque
@@ -73,10 +74,7 @@ const panel = document.querySelector('main');
 const headers = {Authorization: 'Bearer ' + token};
 let latest, target, frame = 0, painting = 0;
 const control = panel.dataset.control === 'true';
-const keys = new Set([
-  'Enter', 'Backspace', 'Delete', 'Tab', 'Home', 'End',
-  'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'PageUp', 'PageDown',
-]);
+const keys = new Set(__CONTROL_KEYS__);
 
 if (control) {
   let queue = Promise.resolve();
@@ -230,7 +228,7 @@ async function update() {
 update();
 </script>
 </html>
-"""
+""".replace(b"__CONTROL_KEYS__", json.dumps(sorted(_CONTROL_KEYS)).encode())
 
 
 class _Feed:
@@ -276,9 +274,8 @@ class _Feed:
             raise WebSkrapError("The watched session closed", code=ErrorCode.NO_SESSION)
         if self.page is None:
             raise WebSkrapError("The live view is reconnecting")
-        if self.number <= number:
-            return b"", self.target, self.number, self.size
-        return self.frame, self.target, self.number, self.size
+        frame = self.frame if self.number > number else b""
+        return frame, self.target, self.number, self.size
 
 
 async def _cast(page: CDPPage, directory: Path, feed: _Feed, check: Callable[[], None]) -> None:

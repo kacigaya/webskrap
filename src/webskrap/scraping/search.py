@@ -27,128 +27,22 @@ import base64
 import binascii
 import re
 from collections.abc import Callable, Iterator
-from dataclasses import dataclass, field
-from html.parser import HTMLParser
+from dataclasses import dataclass
 from urllib.parse import parse_qs, quote_plus, urlsplit
 
 from webskrap.config.search import SearchEngine
 from webskrap.errors import ErrorCode, WebSkrapError
+from webskrap.scraping.markup import Element, parse_html
 from webskrap.scraping.results import SearchHit
 
 __all__ = ["parse_results", "search_url"]
 
 _WHITESPACE = re.compile(r"\s+")
 
-# Elements that never have a closing tag. html.parser reports them as start
-# tags, so without this list every <br> would swallow the rest of its parent.
-_VOID_ELEMENTS = frozenset(
-    {
-        "area",
-        "base",
-        "br",
-        "col",
-        "embed",
-        "hr",
-        "img",
-        "input",
-        "link",
-        "meta",
-        "source",
-        "track",
-        "wbr",
-    }
-)
 
-
-@dataclass(slots=True)
-class _Element:
-    """One parsed element: enough of a DOM to find results by tag and class."""
-
-    tag: str
-    attrs: dict[str, str | None]
-    children: list[_Element | str] = field(default_factory=list)
-
-    @property
-    def classes(self) -> frozenset[str]:
-        return frozenset((self.attrs.get("class") or "").split())
-
-    def get(self, name: str) -> str:
-        return self.attrs.get(name) or ""
-
-    def find_all(
-        self,
-        tag: str | None = None,
-        *,
-        class_: str | None = None,
-        id: str | None = None,
-    ) -> Iterator[_Element]:
-        """Yield matching descendants in document order."""
-        for child in self.children:
-            if isinstance(child, str):
-                continue
-            if (
-                (tag is None or child.tag == tag)
-                and (class_ is None or class_ in child.classes)
-                and (id is None or child.get("id") == id)
-            ):
-                yield child
-            yield from child.find_all(tag, class_=class_, id=id)
-
-    def find(
-        self,
-        tag: str | None = None,
-        *,
-        class_: str | None = None,
-        id: str | None = None,
-    ) -> _Element | None:
-        """Return the first matching descendant, or None."""
-        return next(self.find_all(tag, class_=class_, id=id), None)
-
-    def text(self) -> str:
-        """Return the element's visible text with whitespace collapsed."""
-        parts: list[str] = []
-        for child in self.children:
-            parts.append(child if isinstance(child, str) else child.text())
-        return _clean(" ".join(parts))
-
-
-class _TreeBuilder(HTMLParser):
-    """Build an :class:`_Element` tree; tolerant of the tag soup engines emit.
-
-    A stray end tag with no open element of that name is ignored, and an end
-    tag closes everything opened after its element, which is how browsers
-    treat an unclosed ``<p>`` too.
-    """
-
-    def __init__(self) -> None:
-        super().__init__(convert_charrefs=True)
-        self.root = _Element("document", {})
-        self._open = [self.root]
-
-    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
-        element = _Element(tag, dict(attrs))
-        self._open[-1].children.append(element)
-        if tag not in _VOID_ELEMENTS:
-            self._open.append(element)
-
-    def handle_startendtag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
-        self._open[-1].children.append(_Element(tag, dict(attrs)))
-
-    def handle_endtag(self, tag: str) -> None:
-        for depth in range(len(self._open) - 1, 0, -1):
-            if self._open[depth].tag == tag:
-                del self._open[depth:]
-                return
-
-    def handle_data(self, data: str) -> None:
-        self._open[-1].children.append(data)
-
-
-def _parse_html(html: str) -> _Element:
-    builder = _TreeBuilder()
-    builder.feed(html)
-    builder.close()
-    return builder.root
+def _text(element: Element) -> str:
+    """Return ``element``'s text, children joined by spaces, whitespace collapsed."""
+    return _clean(" ".join(c if isinstance(c, str) else _text(c) for c in element.children))
 
 
 def _clean(text: str) -> str:
@@ -172,22 +66,22 @@ def _ddg_unwrap(href: str) -> str:
     return href
 
 
-def _ddg_blocked(root: _Element) -> bool:
-    return root.find("form", id="challenge-form") is not None
+def _ddg_blocked(root: Element) -> bool:
+    return root.css_first("form#challenge-form") is not None
 
 
-def _ddg_hits(root: _Element) -> Iterator[SearchHit]:
-    for result in root.find_all("div", class_="result"):
-        if "result--ad" in result.classes:
+def _ddg_hits(root: Element) -> Iterator[SearchHit]:
+    for result in root.css("div.result"):
+        if "result--ad" in result.attrs.get("class", "").split():
             continue
-        anchor = result.find("a", class_="result__a")
+        anchor = result.css_first("a.result__a")
         if anchor is None:
             continue
-        snippet = result.find(class_="result__snippet")
+        snippet = result.css_first(".result__snippet")
         yield SearchHit(
-            title=anchor.text(),
-            url=_ddg_unwrap(anchor.get("href")),
-            snippet=snippet.text() if snippet else "",
+            title=_text(anchor),
+            url=_ddg_unwrap(anchor.attrs.get("href", "")),
+            snippet=_text(snippet) if snippet else "",
         )
 
 
@@ -214,23 +108,23 @@ def _bing_unwrap(href: str) -> str:
         return href
 
 
-def _bing_blocked(root: _Element) -> bool:
+def _bing_blocked(root: Element) -> bool:
     # A results page always carries the list, even when it holds only a
     # "no results" item; a challenge page does not.
-    return root.find("ol", id="b_results") is None
+    return root.css_first("ol#b_results") is None
 
 
-def _bing_hits(root: _Element) -> Iterator[SearchHit]:
-    for item in root.find_all("li", class_="b_algo"):
-        heading = item.find("h2")
-        anchor = heading.find("a") if heading else None
+def _bing_hits(root: Element) -> Iterator[SearchHit]:
+    for item in root.css("li.b_algo"):
+        heading = item.css_first("h2")
+        anchor = heading.css_first("a") if heading else None
         if anchor is None:
             continue
-        caption = item.find("p")
+        caption = item.css_first("p")
         yield SearchHit(
-            title=anchor.text(),
-            url=_bing_unwrap(anchor.get("href")),
-            snippet=caption.text() if caption else "",
+            title=_text(anchor),
+            url=_bing_unwrap(anchor.attrs.get("href", "")),
+            snippet=_text(caption) if caption else "",
         )
 
 
@@ -239,8 +133,8 @@ class _EngineSpec:
     """Everything engine-specific: where to ask, how to read the answer."""
 
     endpoint: str
-    hits: Callable[[_Element], Iterator[SearchHit]]
-    blocked: Callable[[_Element], bool]
+    hits: Callable[[Element], Iterator[SearchHit]]
+    blocked: Callable[[Element], bool]
 
 
 _ENGINES: dict[SearchEngine, _EngineSpec] = {
@@ -281,7 +175,7 @@ def parse_results(engine: SearchEngine, html: str) -> list[SearchHit]:
             rather than a results page.
     """
     spec = _ENGINES[engine]
-    root = _parse_html(html)
+    root = parse_html(html)
     if spec.blocked(root):
         raise WebSkrapError(
             f"{engine.value} answered with a bot challenge instead of results",

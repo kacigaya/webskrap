@@ -133,9 +133,6 @@ class VirtualDisplay:
     @classmethod
     def _start(cls, width: int, height: int, detached: bool = False) -> VirtualDisplay:
         if sys.platform.startswith("linux"):
-            if shutil.which("Xvfb") is None:
-                msg = "virtual_display needs Xvfb. Install it (Debian/Ubuntu: apt install xvfb)"
-                raise WebSkrapError(msg, code=ErrorCode.BROWSER_LAUNCH)
             process, display, directory = _xvfb.start(width, height)
             return cls(process, display, directory)
         reusable = sys.platform == "darwin" and not detached

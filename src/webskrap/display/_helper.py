@@ -30,7 +30,7 @@ from pathlib import Path
 
 from webskrap.display._xvfb import DIRECTORY_PREFIX, STOP_TIMEOUT_S
 from webskrap.errors import ErrorCode, WebSkrapError
-from webskrap.security.process import windows_process_start
+from webskrap.security.process import ps_command, windows_process_start
 
 START_TIMEOUT_S = 30.0
 READY_FILE = "display.json"
@@ -138,24 +138,13 @@ def stop_detached(pid: int, directory: Path) -> None:
     """
     (directory / RUN_FILE).unlink(missing_ok=True)
     lock = directory / LOCK_FILE
-    deadline = time.monotonic() + STOP_TIMEOUT_S
-    while _lock_held(lock) and time.monotonic() < deadline:
-        _reap(pid)
-        time.sleep(_POLL_S)
-    if _lock_held(lock) and _is_helper(pid, directory):
-        with suppress(OSError):
-            os.kill(pid, signal.SIGTERM)
-        deadline = time.monotonic() + STOP_TIMEOUT_S
-        while _lock_held(lock) and time.monotonic() < deadline:
-            _reap(pid)
-            time.sleep(_POLL_S)
-    if _lock_held(lock) and sys.platform != "win32" and _is_helper(pid, directory):
-        with suppress(OSError):
-            os.kill(pid, signal.SIGKILL)
-        deadline = time.monotonic() + STOP_TIMEOUT_S
-        while _lock_held(lock) and time.monotonic() < deadline:
-            _reap(pid)
-            time.sleep(_POLL_S)
+    signals = [signal.SIGTERM] if sys.platform == "win32" else [signal.SIGTERM, signal.SIGKILL]
+    _wait_released(pid, lock)
+    for sig in signals:
+        if _lock_held(lock) and _is_helper(pid, directory):
+            with suppress(OSError):
+                os.kill(pid, sig)
+            _wait_released(pid, lock)
     _reap(pid)
     if _lock_held(lock):
         msg = f"virtual display helper did not stop; recovery files kept at {directory}"
@@ -163,19 +152,24 @@ def stop_detached(pid: int, directory: Path) -> None:
     _remove_directory(directory)
 
 
+def _wait_released(pid: int, lock: Path) -> None:
+    deadline = time.monotonic() + STOP_TIMEOUT_S
+    while _lock_held(lock) and time.monotonic() < deadline:
+        _reap(pid)
+        time.sleep(_POLL_S)
+
+
 def _remove_directory(directory: Path) -> None:
     deadline = time.monotonic() + STOP_TIMEOUT_S
     while True:
         try:
-            shutil.rmtree(directory)
-        except FileNotFoundError:
+            with suppress(FileNotFoundError):
+                shutil.rmtree(directory)
             return
         except PermissionError:
             if time.monotonic() >= deadline:
                 raise
             time.sleep(_POLL_S)
-        else:
-            return
 
 
 def _is_helper(pid: int, directory: Path) -> bool:
@@ -188,12 +182,7 @@ def _is_helper(pid: int, directory: Path) -> bool:
     try:
         command = Path(f"/proc/{pid}/cmdline").read_bytes()
     except OSError:
-        result = subprocess.run(  # nosec B603  # noqa: S603
-            ["/bin/ps", "-ww", "-o", "command=", "-p", str(pid)],
-            capture_output=True,
-            check=False,
-        )
-        command = result.stdout if result.returncode == 0 else b""
+        command = ps_command(pid) or b""
     return str(directory).encode() in command
 
 
@@ -204,18 +193,15 @@ def _reap(pid: int) -> None:
 
 
 def _try_lock(fd: int) -> bool:
-    if sys.platform == "win32":
-        import msvcrt
-
-        try:
-            msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
-        except OSError:
-            return False
-        return True
-    import fcntl
-
     try:
-        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        if sys.platform == "win32":
+            import msvcrt
+
+            msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
+        else:
+            import fcntl
+
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except OSError:
         return False
     return True
@@ -258,10 +244,6 @@ def _backend() -> Backend:
     raise WebSkrapError(msg, code=ErrorCode.BROWSER_LAUNCH)
 
 
-def _stop_requested(directory: Path, owner_gone: threading.Event) -> bool:
-    return owner_gone.is_set() or not (directory / RUN_FILE).exists()
-
-
 def _watch_owner(owner_gone: threading.Event) -> None:
     with suppress(OSError, ValueError):
         while sys.stdin.buffer.read(4096):
@@ -291,7 +273,7 @@ def run(
                     state["created_at"] = started.isoformat()
             ready.write_text(json.dumps(state), encoding="utf-8")
             ready.replace(directory / READY_FILE)
-            while not _stop_requested(directory, owner_gone):
+            while not owner_gone.is_set() and (directory / RUN_FILE).exists():
                 owner_gone.wait(0.2)
     except Exception as exc:
         with suppress(OSError):

@@ -160,9 +160,8 @@ def text_window(text: str, max_chars: int, offset: int = 0) -> TextWindow:
         offset: Index to start at.
     """
     length = len(text)
-    limit = max(0, max_chars)
     start = min(max(0, offset), length)
-    end = min(start + limit, length)
+    end = min(start + max(0, max_chars), length)
     truncated = end < length
     return TextWindow(
         text=text[start:end],

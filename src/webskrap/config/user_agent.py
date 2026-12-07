@@ -26,12 +26,9 @@ def _brand_list(major: int, brand: str | None, versions: tuple[str, str]) -> lis
     chromium = {"brand": "Chromium", "version": versions[1]}
     if brand is None:
         return [grease, chromium] if major % 2 == 0 else [chromium, grease]
-    ordered: list[dict[str, str]] = [{}, {}, {}]
     order = _BRAND_ORDERS[major % len(_BRAND_ORDERS)]
     entries = (grease, chromium, {"brand": brand, "version": versions[1]})
-    for slot, entry in zip(order, entries, strict=True):
-        ordered[slot] = entry
-    return ordered
+    return [entries[order.index(slot)] for slot in range(len(entries))]
 
 
 def _three_parts(version: str) -> str:

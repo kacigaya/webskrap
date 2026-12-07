@@ -14,7 +14,7 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager, suppress
 from importlib import resources
 from importlib.metadata import version
-from typing import Any, TypeVar
+from typing import Any
 
 from anyio import CancelScope
 
@@ -34,7 +34,6 @@ from webskrap.config.profiles import get_profile, list_profiles
 from webskrap.errors import ErrorCode, WebSkrapError
 from webskrap.interfaces.mcp_browser import EVAL_ENV as EVAL_ENV
 from webskrap.interfaces.mcp_browser import MAX_EVAL_CHARS as MAX_EVAL_CHARS
-from webskrap.interfaces.mcp_browser import _browser_action as _browser_action
 from webskrap.interfaces.mcp_browser import browser_close as browser_close
 from webskrap.interfaces.mcp_browser import browser_eval as browser_eval
 from webskrap.interfaces.mcp_browser import browser_find as browser_find
@@ -61,7 +60,6 @@ from webskrap.interfaces.mcp_browser import (
     register_browser_tools,
 )
 from webskrap.interfaces.mcp_support import Context, MCPServer, _hints, _tool_errors
-from webskrap.interfaces.mcp_support import _AnnotatedError as _AnnotatedError
 from webskrap.scraping.client import WebSkrapClient
 from webskrap.scraping.fetch_runtime import FetchRuntime
 from webskrap.scraping.results import (
@@ -74,9 +72,6 @@ from webskrap.security.paths import resolve_mcp_profile_path
 from webskrap.security.urls import validate_mcp_url
 
 logger = logging.getLogger("webskrap.mcp_server")
-
-
-T = TypeVar("T")
 
 
 INSTRUCTIONS = """WebSkrap drives real Chromium over its own CDP client (no Playwright).
