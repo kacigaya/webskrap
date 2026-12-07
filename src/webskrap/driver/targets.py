@@ -62,7 +62,7 @@ def _ordered_pages(order_file: Path, current: list[str], *, remember: bool = Tru
     ordered = [target for target in known if target in current]
     ordered += [target for target in current if target not in ordered]
     if remember and ordered != known:
-        write_private_json(order_file, ordered)
+        _write_ids(order_file, ordered)
     return ordered
 
 
@@ -74,9 +74,9 @@ def read_json(path: Path) -> Any:
         return None
 
 
-def write_private_json(path: Path, data: object) -> None:
-    """Replace ``path`` with ``data`` as JSON in one step, readable by the owner only."""
+def _write_ids(path: Path, data: object) -> None:
     temp = path.with_suffix(".tmp")
+    # Owner-only like the rest of the session directory; ids only, no data.
     fd = os.open(temp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     with os.fdopen(fd, "w", encoding="utf-8") as handle:
         json.dump(data, handle)
@@ -108,7 +108,7 @@ def save_pointer(path: Path, target: str, pointer: tuple[float, float], live: se
         if isinstance(saved, dict)
         else {}
     )
-    write_private_json(path, {**kept, target: list(pointer)})
+    _write_ids(path, {**kept, target: list(pointer)})
 
 
 def current_page(directory: Path, pages: list[str]) -> str | None:
@@ -130,7 +130,7 @@ def current_page(directory: Path, pages: list[str]) -> str | None:
 
 
 def _select(directory: Path, target: str, pages: list[str]) -> None:
-    write_private_json(directory / TAB_SELECTION_FILE, {"target": target, "known": pages})
+    _write_ids(directory / TAB_SELECTION_FILE, {"target": target, "known": pages})
 
 
 @asynccontextmanager

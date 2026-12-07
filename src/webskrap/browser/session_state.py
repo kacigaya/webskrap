@@ -4,13 +4,14 @@ from __future__ import annotations
 
 import asyncio
 import errno
+import json
 import os
 import re
 import time
 from pathlib import Path
 from typing import Any, BinaryIO
 
-from webskrap.driver.targets import read_json, write_private_json
+from webskrap.driver.targets import read_json
 from webskrap.errors import ErrorCode, WebSkrapError
 from webskrap.security.paths import secure_directory
 
@@ -152,7 +153,10 @@ def read_state(directory: Path) -> dict[str, Any] | None:
 
 def write_state(directory: Path, state: dict[str, Any]) -> None:
     """Write a session's state file so readers never see a partial file."""
-    write_private_json(state_path(directory), state)
+    # Atomic replace: a concurrent action must never read a half-written file.
+    temp_path = state_path(directory).with_suffix(".json.tmp")
+    temp_path.write_text(json.dumps(state), encoding="utf-8")
+    os.replace(temp_path, state_path(directory))
 
 
 def is_session_dir(path: Path) -> bool:

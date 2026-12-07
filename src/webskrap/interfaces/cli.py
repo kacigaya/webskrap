@@ -505,24 +505,50 @@ def search_command(
 
 def _session_config(
     *,
+    channel: str | None,
     no_sandbox: bool,
+    user_data_dir: Path | None,
     timeout_ms: float,
+    resource_policy: ResourcePolicy,
+    decline_cookies: bool,
+    decline_cookies_timeout_ms: float,
     profile_mode: str,
+    reduce_fingerprint_surface: bool,
+    mask_headless_user_agent: bool,
+    virtual_display: bool,
+    gpu: GpuBackend,
+    fake_media_devices: bool,
     launch_args: list[str],
     webrtc_ip_handling_policy: str | None,
-    **options: Any,
+    solve_cloudflare: bool = False,
+    solve_datadome: bool = False,
+    solve_perimeterx: bool = False,
+    solve_recaptcha: bool = False,
 ) -> SessionConfig:
     """Build the headless session config that ``fetch`` and ``search`` share."""
     return SessionConfig(
         headless=True,
+        channel=channel,
         chromium_sandbox=sandbox_enabled(False if no_sandbox else None),
+        user_data_dir=user_data_dir,
         navigation_timeout_ms=timeout_ms,
+        resource_policy=resource_policy,
+        decline_cookies=decline_cookies,
+        decline_cookies_timeout_ms=decline_cookies_timeout_ms,
+        solve_cloudflare=solve_cloudflare,
+        solve_datadome=solve_datadome,
+        solve_perimeterx=solve_perimeterx,
+        solve_recaptcha=solve_recaptcha,
         profile_mode=parse_cli_value(profile_mode, parse_profile_mode),
+        reduce_fingerprint_surface=reduce_fingerprint_surface,
+        mask_headless_user_agent=mask_headless_user_agent,
+        virtual_display=virtual_display,
+        gpu=gpu,
+        fake_media_devices=fake_media_devices,
         launch_args=launch_args,
         webrtc_ip_handling_policy=parse_cli_value(
             webrtc_ip_handling_policy, parse_webrtc_ip_handling_policy
         ),
-        **options,
     )
 
 

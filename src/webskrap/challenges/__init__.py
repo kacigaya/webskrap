@@ -32,7 +32,7 @@ import time
 from collections.abc import Mapping
 from contextlib import suppress
 from dataclasses import dataclass
-from typing import Any, Literal
+from typing import Any, Literal, Protocol
 from urllib.parse import urlsplit
 
 from webskrap import display
@@ -46,6 +46,14 @@ INTERSTITIAL_TIMEOUT_S = 15.0
 RELOAD_GRACE_S = 10.0
 _POLL_S = 0.25
 _PROVIDERS = ("DataDome", "Cloudflare", "Akamai", "Fastly", "PerimeterX", "reCAPTCHA", "hCaptcha")
+
+
+class ScriptRunner(Protocol):
+    """Anything that runs a page script and returns its JSON value."""
+
+    async def evaluate(self, expression: str, arg: Any = None, /) -> Any:
+        """Run ``expression`` with ``arg`` and return its JSON value."""
+        ...
 
 
 @dataclass(frozen=True)
@@ -229,7 +237,7 @@ def _cloudflare_ray(headers: Mapping[str, str]) -> str | None:
 
 
 async def detect(
-    page: CDPPage,
+    page: ScriptRunner,
     headers: Mapping[str, str],
     status: int | None = None,
     *,
@@ -292,7 +300,7 @@ async def _datadome_frame(page: CDPPage, fallback: Detection) -> Detection:
 
 
 async def raise_for_challenge(
-    page: CDPPage,
+    page: ScriptRunner,
     headers: Mapping[str, str],
     status: int | None = None,
     *,

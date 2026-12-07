@@ -11,6 +11,8 @@ from webskrap.driver import cdp_dom, cdp_session, keyboard, text_search
 from webskrap.driver import snapshot as cdp_snapshot
 from webskrap.driver.cdp import CDPPage
 from webskrap.driver.text_search import text_window
+from webskrap.driver.view_types import BrowserView as BrowserView
+from webskrap.driver.view_types import Viewport as Viewport
 from webskrap.errors import ErrorCode, WebSkrapError
 
 evaluate = cdp_session.evaluate
@@ -20,6 +22,7 @@ read_text = cdp_session.read_text
 view = cdp_session.view
 viewport = cdp_session.viewport
 goto = navigation.goto
+HISTORY_METHODS = cdp_session.HISTORY_METHODS
 history = cdp_session.history
 mouse_action = cdp_session.mouse_action
 screenshot = cdp_session.screenshot

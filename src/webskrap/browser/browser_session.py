@@ -44,6 +44,7 @@ from webskrap.browser.process import _windows_session_running as _windows_sessio
 from webskrap.browser.process import kill_browser as kill_browser
 from webskrap.browser.process import proxy_auth_running as proxy_auth_running
 from webskrap.browser.process import session_running as session_running
+from webskrap.browser.session_state import SESSION_NAME_PATTERN as SESSION_NAME_PATTERN
 from webskrap.browser.session_state import (
     _acquire_session_operation_lock as _acquire_session_operation_lock,
 )

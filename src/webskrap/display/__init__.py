@@ -37,6 +37,7 @@ from pathlib import Path
 from webskrap.display import _helper, _xvfb
 from webskrap.display._xvfb import (
     DIRECTORY_PREFIX,
+    START_TIMEOUT_S,
     STOP_TIMEOUT_S,
     write_cookie_file,
 )
@@ -50,6 +51,7 @@ _idle_lock = threading.Lock()
 __all__ = [
     "DIRECTORY_PREFIX",
     "IDLE_TIMEOUT_S",
+    "START_TIMEOUT_S",
     "STOP_TIMEOUT_S",
     "VirtualDisplay",
     "available",

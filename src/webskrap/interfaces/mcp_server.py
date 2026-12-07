@@ -32,20 +32,26 @@ from webskrap.config.parsing import (
 from webskrap.config.profile import BrowserProfile
 from webskrap.config.profiles import get_profile, list_profiles
 from webskrap.errors import ErrorCode, WebSkrapError
+from webskrap.interfaces.mcp_browser import EVAL_ENV as EVAL_ENV
+from webskrap.interfaces.mcp_browser import MAX_EVAL_CHARS as MAX_EVAL_CHARS
 from webskrap.interfaces.mcp_browser import browser_close as browser_close
 from webskrap.interfaces.mcp_browser import browser_eval as browser_eval
 from webskrap.interfaces.mcp_browser import browser_find as browser_find
 from webskrap.interfaces.mcp_browser import browser_goto as browser_goto
+from webskrap.interfaces.mcp_browser import browser_insert_text as browser_insert_text
 from webskrap.interfaces.mcp_browser import browser_interact as browser_interact
 from webskrap.interfaces.mcp_browser import browser_list as browser_list
 from webskrap.interfaces.mcp_browser import browser_mouse as browser_mouse
 from webskrap.interfaces.mcp_browser import browser_open as browser_open
+from webskrap.interfaces.mcp_browser import browser_press as browser_press
 from webskrap.interfaces.mcp_browser import browser_screenshot as browser_screenshot
 from webskrap.interfaces.mcp_browser import browser_snapshot as browser_snapshot
 from webskrap.interfaces.mcp_browser import browser_solve_captcha as browser_solve_captcha
 from webskrap.interfaces.mcp_browser import browser_tabs as browser_tabs
 from webskrap.interfaces.mcp_browser import browser_text as browser_text
+from webskrap.interfaces.mcp_browser import browser_view as browser_view
 from webskrap.interfaces.mcp_browser import browser_wait_for as browser_wait_for
+from webskrap.interfaces.mcp_browser import browser_watch as browser_watch
 from webskrap.interfaces.mcp_browser import (
     close_owned_sessions,
     close_viewers,
@@ -196,22 +202,44 @@ async def _run_fetch(
 
 def _stealth_config(
     *,
+    channel: str,
+    headless: bool,
     user_data_dir: str | None,
     timeout_ms: float,
     profile_mode: str,
+    reduce_fingerprint_surface: bool,
+    mask_headless_user_agent: bool,
+    virtual_display: bool,
+    gpu: GpuBackend,
+    fake_media_devices: bool,
     webrtc_ip_handling_policy: str | None,
+    decline_cookies: bool,
     resource_policy: str = "auto",
-    **options: Any,
+    solve_cloudflare: bool = False,
+    solve_datadome: bool = False,
+    solve_perimeterx: bool = False,
+    solve_recaptcha: bool = False,
 ) -> SessionConfig:
     """Build the session config the stealth_fetch and search tools share."""
     return SessionConfig(
+        channel=channel,
+        headless=headless,
         chromium_sandbox=browser_session.sandbox_enabled(None),
         user_data_dir=resolve_mcp_profile_path(user_data_dir) if user_data_dir else None,
         navigation_timeout_ms=timeout_ms,
         profile_mode=parse_profile_mode(profile_mode),
+        reduce_fingerprint_surface=reduce_fingerprint_surface,
+        mask_headless_user_agent=mask_headless_user_agent,
+        virtual_display=virtual_display,
+        gpu=gpu,
+        fake_media_devices=fake_media_devices,
         webrtc_ip_handling_policy=parse_webrtc_ip_handling_policy(webrtc_ip_handling_policy),
+        decline_cookies=decline_cookies,
         resource_policy=parse_resource_policy(resource_policy),
-        **options,
+        solve_cloudflare=solve_cloudflare,
+        solve_datadome=solve_datadome,
+        solve_perimeterx=solve_perimeterx,
+        solve_recaptcha=solve_recaptcha,
     )
 
 
