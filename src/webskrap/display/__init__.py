@@ -37,7 +37,6 @@ from pathlib import Path
 from webskrap.display import _helper, _xvfb
 from webskrap.display._xvfb import (
     DIRECTORY_PREFIX,
-    START_TIMEOUT_S,
     STOP_TIMEOUT_S,
     write_cookie_file,
 )
@@ -51,7 +50,6 @@ _idle_lock = threading.Lock()
 __all__ = [
     "DIRECTORY_PREFIX",
     "IDLE_TIMEOUT_S",
-    "START_TIMEOUT_S",
     "STOP_TIMEOUT_S",
     "VirtualDisplay",
     "available",
@@ -133,9 +131,6 @@ class VirtualDisplay:
     @classmethod
     def _start(cls, width: int, height: int, detached: bool = False) -> VirtualDisplay:
         if sys.platform.startswith("linux"):
-            if shutil.which("Xvfb") is None:
-                msg = "virtual_display needs Xvfb. Install it (Debian/Ubuntu: apt install xvfb)"
-                raise WebSkrapError(msg, code=ErrorCode.BROWSER_LAUNCH)
             process, display, directory = _xvfb.start(width, height)
             return cls(process, display, directory)
         reusable = sys.platform == "darwin" and not detached

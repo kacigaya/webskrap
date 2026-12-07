@@ -259,9 +259,7 @@ def hold(width: int, height: int) -> Iterator[tuple[int, int]]:
                 monitor = refreshed
                 _recover(monitor)
                 monitor = next(m for m in _monitors() if m.name == monitor.name)
-                previous = _mode(monitor.name)
-                if previous is None:
-                    previous = _mode(monitor.name, -2)
+                previous = _mode(monitor.name) or _mode(monitor.name, -2)
                 if previous is None:
                     raise _error(f"Cannot read the previous display mode for {monitor.name}")
                 modes = _modes(monitor.name)
