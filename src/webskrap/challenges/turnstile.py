@@ -98,21 +98,27 @@ class Checkbox:
 
 async def locate(page: CDPPage) -> Box | None:
     """Return the drawn checkbox square in ``page``'s viewport, or None."""
-    try:
-        frames = await cdp_dom.frames(page)
-    except WebSkrapError:
-        return None
-    for frame in frames:
-        if (
-            frame.owner is None
-            or frame.page.session_id == page.session_id
-            or urlsplit(frame.url).hostname != FRAME_HOST
-        ):
+    for frame in await isolated_frames(page):
+        if urlsplit(frame.url).hostname != FRAME_HOST:
             continue
         box = await _square_in(frame.page)
         if box is not None:
-            return {**box, "x": box["x"] + frame.offset_x, "y": box["y"] + frame.offset_y}
+            return shift(box, frame)
     return None
+
+
+async def isolated_frames(page: CDPPage) -> list[cdp_dom.Frame]:
+    """Return ``page``'s out-of-process frames, or none when they cannot be read."""
+    try:
+        frames = await cdp_dom.frames(page)
+    except WebSkrapError:
+        return []
+    return [f for f in frames if f.owner is not None and f.page.session_id != page.session_id]
+
+
+def shift(box: Box, frame: cdp_dom.Frame) -> Box:
+    """Return ``box`` moved from ``frame``'s viewport into its page's viewport."""
+    return {**box, "x": box["x"] + frame.offset_x, "y": box["y"] + frame.offset_y}
 
 
 async def _square_in(frame: CDPPage) -> Box | None:
@@ -149,12 +155,17 @@ def find_checkbox(root: Mapping[str, Any]) -> list[int]:
     return []
 
 
+def box(quad: list[float]) -> Box | None:
+    """Return a content quad as a box, or None when it is too small to act on."""
+    return content_box(quad, min_side=_MIN_SIDE)
+
+
 def square(quad: list[float]) -> Box | None:
     """Return the left square of a content quad, or None when it is too small."""
-    box = content_box(quad, min_side=_MIN_SIDE)
-    if box is not None:
-        box["width"] = min(box["width"], box["height"])
-    return box
+    found = box(quad)
+    if found is not None:
+        found["width"] = min(found["width"], found["height"])
+    return found
 
 
 async def wander(page: CDPPage, seconds: float) -> None:
@@ -175,10 +186,23 @@ async def click(page: CDPPage, box: Box) -> None:
     x, y = click_point(box, None)
     await cdp_dom.travel(page, x, y)
     await asyncio.sleep(uniform(0.2, 0.5))
-    press = {"x": x, "y": y, "button": "left", "clickCount": 1}
+    await mouse_button(page, "mousePressed", x, y)
+    await asyncio.sleep(uniform(60, 140) / 1000)
+    await mouse_button(page, "mouseReleased", x, y)
+
+
+async def mouse_button(page: CDPPage, kind: str, x: float, y: float) -> None:
+    """Send a left-button ``kind`` event at ``x``, ``y``; a press has a mouse's force."""
+    event: dict[str, Any] = {"type": kind, "x": x, "y": y, "button": "left", "clickCount": 1}
+    if kind == "mousePressed":
+        event |= {"buttons": 1, "force": cdp_dom.MOUSE_PRESSED_FORCE}
+    await page.send("Input.dispatchMouseEvent", event)
+
+
+async def drag(page: CDPPage, x: float, y: float) -> None:
+    """Move the pointer to ``x``, ``y`` with the left button held."""
     await page.send(
         "Input.dispatchMouseEvent",
-        {"type": "mousePressed", "buttons": 1, "force": cdp_dom.MOUSE_PRESSED_FORCE, **press},
+        {"type": "mouseMoved", "x": x, "y": y, "button": "left", "buttons": 1},
     )
-    await asyncio.sleep(uniform(60, 140) / 1000)
-    await page.send("Input.dispatchMouseEvent", {"type": "mouseReleased", **press})
+    page.pointer = (x, y)

@@ -30,10 +30,10 @@ from contextlib import suppress
 from dataclasses import dataclass, field
 from urllib.parse import urlsplit
 
-from webskrap.challenges.turnstile import wander
+from webskrap.challenges.turnstile import box, drag, isolated_frames, mouse_button, shift, wander
 from webskrap.driver import cdp_dom
 from webskrap.driver.cdp import CDPPage
-from webskrap.driver.human import Box, content_box, uniform
+from webskrap.driver.human import Box, uniform
 from webskrap.errors import WebSkrapError
 
 FRAME_HOST = "geo.captcha-delivery.com"
@@ -42,7 +42,6 @@ SLIDE_INTERVAL_S = 10.0
 MAX_SLIDES = 3
 WANDER_S = (3.0, 5.0)
 DRAG_STEPS = 35
-_MIN_SIDE = 4.0
 
 
 @dataclass
@@ -90,28 +89,15 @@ class Slider:
 
 async def locate(page: CDPPage) -> tuple[Box, Box] | None:
     """Return the drawn handle and slot in ``page``'s viewport, or None."""
-    try:
-        frames = await cdp_dom.frames(page)
-    except WebSkrapError:
-        return None
-    for frame in frames:
+    for frame in await isolated_frames(page):
         url = urlsplit(frame.url)
-        if (
-            frame.owner is None
-            or frame.page.session_id == page.session_id
-            or url.hostname != FRAME_HOST
-            or not url.path.startswith("/captcha/")
-        ):
+        if url.hostname != FRAME_HOST or not url.path.startswith("/captcha/"):
             continue
         handle = await _box_in(frame.page, ".slider")
         slot = await _box_in(frame.page, ".sliderTarget")
         if handle is None or slot is None:
             continue
-        dx, dy = frame.offset_x, frame.offset_y
-        return (
-            {**handle, "x": handle["x"] + dx, "y": handle["y"] + dy},
-            {**slot, "x": slot["x"] + dx, "y": slot["y"] + dy},
-        )
+        return shift(handle, frame), shift(slot, frame)
     return None
 
 
@@ -128,11 +114,6 @@ async def _box_in(frame: CDPPage, selector: str) -> Box | None:
     except WebSkrapError:
         return None
     return box(model["model"]["content"])
-
-
-def box(quad: list[float]) -> Box | None:
-    """Return a content quad as a box, or None when it is too small to drag."""
-    return content_box(quad, min_side=_MIN_SIDE)
 
 
 def drag_path(start: tuple[float, float], end_x: float) -> list[tuple[float, float]]:
@@ -154,26 +135,11 @@ async def _slide(page: CDPPage, handle: Box, slot: Box) -> None:
     await asyncio.sleep(uniform(0.2, 0.4))
     await cdp_dom.travel(page, x, y)
     await asyncio.sleep(uniform(0.1, 0.2))
-    button = {"button": "left", "clickCount": 1}
-    await page.send(
-        "Input.dispatchMouseEvent",
-        {
-            "type": "mousePressed",
-            "x": x,
-            "y": y,
-            "buttons": 1,
-            "force": cdp_dom.MOUSE_PRESSED_FORCE,
-            **button,
-        },
-    )
+    await mouse_button(page, "mousePressed", x, y)
     await asyncio.sleep(uniform(0.05, 0.15))
     path = drag_path((x, y), slot["x"] + slot["width"] / 2)
     for i, (px, py) in enumerate(path, 1):
-        await page.send(
-            "Input.dispatchMouseEvent",
-            {"type": "mouseMoved", "x": px, "y": py, "button": "left", "buttons": 1},
-        )
-        page.pointer = (px, py)
+        await drag(page, px, py)
         if i < DRAG_STEPS // 3:
             await asyncio.sleep(uniform(0.04, 0.08))
         elif i < DRAG_STEPS * 2 // 3:
@@ -181,5 +147,4 @@ async def _slide(page: CDPPage, handle: Box, slot: Box) -> None:
         else:
             await asyncio.sleep(uniform(0.015, 0.03))
     await asyncio.sleep(uniform(0.1, 0.2))
-    x, y = path[-1]
-    await page.send("Input.dispatchMouseEvent", {"type": "mouseReleased", "x": x, "y": y, **button})
+    await mouse_button(page, "mouseReleased", *path[-1])
