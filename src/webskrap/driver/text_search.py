@@ -163,4 +163,10 @@ def text_window(text: str, max_chars: int, offset: int = 0) -> TextWindow:
     start = min(max(0, offset), length)
     end = min(start + max(0, max_chars), length)
     truncated = end < length
-    return TextWindow(text[start:end], length, start, truncated, end if truncated else None)
+    return TextWindow(
+        text=text[start:end],
+        length=length,
+        offset=start,
+        truncated=truncated,
+        next_offset=end if truncated else None,
+    )

@@ -7,7 +7,10 @@ from collections.abc import Awaitable, Callable
 from typing import TypeVar
 
 from webskrap.config.models import SessionConfig
-from webskrap.errors import is_launch_failure, is_sandbox_failure
+from webskrap.errors import (
+    is_launch_failure,
+    is_sandbox_failure,
+)
 
 T = TypeVar("T")
 

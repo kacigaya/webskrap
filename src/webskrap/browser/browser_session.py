@@ -31,7 +31,10 @@ from typing import Any, TypeVar
 from anyio import CancelScope
 
 from webskrap import display
-from webskrap.browser.actions import DEFAULT_ACTION_TIMEOUT_MS, goto
+from webskrap.browser.actions import (
+    DEFAULT_ACTION_TIMEOUT_MS,
+    goto,
+)
 from webskrap.browser.executable import find_executable
 from webskrap.browser.gpu import effective_gpu, require_lavapipe
 from webskrap.browser.process import LAUNCH_TIMEOUT_S as LAUNCH_TIMEOUT_S
@@ -733,7 +736,11 @@ def _require_same_network(
         label
         for label, requested, running in (
             ("proxy", proxy_server, state.get("proxy_server")),
-            ("WebRTC policy", webrtc_ip_handling_policy, state.get("webrtc_ip_handling_policy")),
+            (
+                "WebRTC policy",
+                webrtc_ip_handling_policy,
+                state.get("webrtc_ip_handling_policy"),
+            ),
         )
         if requested is not None and requested != running
     ]

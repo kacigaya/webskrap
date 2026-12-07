@@ -8,7 +8,11 @@ from webskrap.browser.executable import find_executable
 from webskrap.config.models import SessionConfig
 from webskrap.driver import cdp_setup
 from webskrap.driver.launch import CDPBrowser, launch
-from webskrap.errors import RECOVERY_HINTS, ErrorCode, is_sandbox_failure
+from webskrap.errors import (
+    RECOVERY_HINTS,
+    ErrorCode,
+    is_sandbox_failure,
+)
 
 #: Reads the values detectors compare first. Run in an isolated world on a
 #: served https page (see :func:`cdp_setup.served_page`), since client hints and
