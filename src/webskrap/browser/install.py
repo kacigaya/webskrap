@@ -149,7 +149,7 @@ def latest_download(channel: str = "Stable") -> tuple[str, str]:
         raise WebSkrapError(msg, code=ErrorCode.BROWSER_LAUNCH) from exc
 
 
-def _download(url: str, target: IO[bytes]) -> int:
+def _download(url: str, target: IO[bytes]) -> None:
     size = 0
     with _open(url) as response:
         while chunk := response.read(_CHUNK):
@@ -158,7 +158,6 @@ def _download(url: str, target: IO[bytes]) -> int:
                 msg = "the browser archive is larger than expected; refusing it"
                 raise WebSkrapError(msg, code=ErrorCode.BROWSER_LAUNCH)
             target.write(chunk)
-    return size
 
 
 def _safe_member(name: str) -> PurePosixPath:

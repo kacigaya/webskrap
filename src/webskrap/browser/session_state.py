@@ -163,10 +163,9 @@ def write_state(directory: Path, state: dict[str, Any]) -> None:
 
 def is_session_dir(path: Path) -> bool:
     """True when ``path`` looks like a session directory this tool manages."""
-    if path.is_symlink():
-        return False
     return (
-        path.is_dir()
+        not path.is_symlink()
+        and path.is_dir()
         and SESSION_NAME_PATTERN.fullmatch(path.name) is not None
         and (state_path(path).exists() or (path / "user-data").is_dir())
     )

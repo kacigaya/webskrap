@@ -289,7 +289,7 @@ async def decline_cookies(page: CDPPage, *, timeout_ms: float = 2_000) -> str | 
             timeout_ms <= 0
             or attempt + 1 == POLL_ATTEMPTS
             or monotonic() >= deadline
-            or not any(_is_consent_frame(frame.url) for frame in page_frames)
+            or not any(CONSENT_FRAME_URL_PATTERN.search(frame.url or "") for frame in page_frames)
         ):
             break
         await asyncio.sleep(POLL_INTERVAL_MS / 1000)
@@ -322,10 +322,6 @@ async def _notice_appears(page: CDPPage, timeout_ms: float) -> bool:
         await asyncio.sleep(0.1)
 
 
-def _is_consent_frame(url: str) -> bool:
-    return bool(CONSENT_FRAME_URL_PATTERN.search(url or ""))
-
-
 async def _decline_in_frame(frame: cdp_dom.Frame, deadline: float) -> str | None:
     for strategy in ("cmp", "text"):
         arg = {
@@ -334,7 +330,7 @@ async def _decline_in_frame(frame: cdp_dom.Frame, deadline: float) -> str | None
             "containerCss": CONSENT_CONTAINER_CSS,
             "clickableCss": CLICKABLE_CSS,
             "pattern": REJECT_TEXT_PATTERN.pattern,
-            "wholeFrame": _is_consent_frame(frame.url),
+            "wholeFrame": bool(CONSENT_FRAME_URL_PATTERN.search(frame.url or "")),
             "max": MAX_CANDIDATES,
         }
         try:

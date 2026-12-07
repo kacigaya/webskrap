@@ -8,17 +8,11 @@ from pathlib import Path
 from typing import Any
 
 from webskrap.browser import navigation
-from webskrap.config.models import (
-    ElementState,
-    LoadState,
-    WaitUntil,
-)
+from webskrap.config.models import ElementState, LoadState
 from webskrap.driver import cdp_dom, cdp_session, keyboard, text_search
 from webskrap.driver import snapshot as cdp_snapshot
 from webskrap.driver.cdp import CDPPage
 from webskrap.driver.text_search import text_window
-from webskrap.driver.view_types import BrowserView as BrowserView
-from webskrap.driver.view_types import Viewport as Viewport
 from webskrap.errors import ErrorCode, WebSkrapError
 
 evaluate = cdp_session.evaluate
@@ -27,6 +21,7 @@ page_state = cdp_session.page_state
 read_text = cdp_session.read_text
 view = cdp_session.view
 viewport = cdp_session.viewport
+goto = navigation.goto
 
 DEFAULT_ACTION_TIMEOUT_MS = 10_000.0
 
@@ -165,40 +160,6 @@ async def mouse_action(
     )
 
 
-async def goto(
-    page: CDPPage,
-    url: str,
-    wait_until: WaitUntil,
-    *,
-    decline_cookies: bool = False,
-    solve_cloudflare: bool = False,
-    solve_datadome: bool = False,
-    solve_perimeterx: bool = False,
-    solve_recaptcha: bool = False,
-) -> dict[str, Any]:
-    """Navigate ``page`` to ``url`` and return its status and state.
-
-    ``blocked`` reports a recognized challenge or block page (or None)
-    without raising. With ``solve_cloudflare``, Cloudflare's Turnstile
-    checkbox is clicked first; with ``solve_datadome``, DataDome's slider is
-    dragged; with ``solve_perimeterx``, HUMAN's Press & Hold button is held;
-    with ``solve_recaptcha``, a reCAPTCHA v2 or hCaptcha checkbox is clicked.
-    With ``decline_cookies``, a consent notice is
-    dismissed and ``cookie_notice_declined`` reports the strategy, as fetch
-    does.
-    """
-    return await navigation.goto(
-        page,
-        url,
-        wait_until,
-        decline_cookies=decline_cookies,
-        solve_cloudflare=solve_cloudflare,
-        solve_datadome=solve_datadome,
-        solve_perimeterx=solve_perimeterx,
-        solve_recaptcha=solve_recaptcha,
-    )
-
-
 #: History commands :func:`history` accepts, named after the 2.x Playwright methods.
 HISTORY_METHODS = ("go_back", "go_forward", "reload")
 
@@ -304,16 +265,8 @@ def wait_condition(
             on two things at once has no obvious meaning -- neither "both" nor
             "either" is what a caller who passed two by accident wanted.
     """
-    requested = [
-        name
-        for name, value in (
-            ("text", text),
-            ("text_gone", text_gone),
-            ("selector", selector),
-            ("load_state", load_state),
-        )
-        if value is not None
-    ]
+    conditions = dict(text=text, text_gone=text_gone, selector=selector, load_state=load_state)
+    requested = [name for name, value in conditions.items() if value is not None]
     if len(requested) != 1:
         msg = (
             "wait takes exactly one of text, text_gone, selector or load_state; "
@@ -353,9 +306,6 @@ async def wait_for(
     Returns:
         ``{"url", "title", "matched"}``, where ``matched`` names the condition.
     """
-    # wait_condition has already established that exactly one of these is set,
-    # so these run as a chain of one; separate ifs keep each branch's argument
-    # narrowed to a non-None type without an assert or a cast.
     condition = wait_condition(text, text_gone, selector, load_state)
     return await cdp_session.wait_for(
         page,

@@ -11,9 +11,6 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from webskrap.browser.session_state import (
-    _acquire_session_operation_lock as _acquire_session_operation_lock,
-)
 from webskrap.driver.launch import kill_windows_process_tree
 from webskrap.security.process import windows_process_start as _windows_process_start
 
@@ -98,12 +95,10 @@ def kill_browser(pid: int, *, force: bool) -> None:
         kill_windows_process_tree(pid)
         return
     sig = signal.SIGKILL if force else signal.SIGTERM
-    try:
-        os.killpg(pid, sig)
-    except ProcessLookupError:
-        pass
-    except PermissionError:
-        with suppress(ProcessLookupError):
+    with suppress(ProcessLookupError):
+        try:
+            os.killpg(pid, sig)
+        except PermissionError:
             os.kill(pid, sig)
 
 

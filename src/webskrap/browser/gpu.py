@@ -8,10 +8,7 @@ from contextlib import suppress
 from pathlib import Path
 
 from webskrap.config.models import GpuBackend
-from webskrap.errors import (
-    ErrorCode,
-    WebSkrapError,
-)
+from webskrap.errors import ErrorCode, WebSkrapError
 
 #: Where the Vulkan loader looks for driver manifests on Linux.
 VULKAN_ICD_DIRS = (

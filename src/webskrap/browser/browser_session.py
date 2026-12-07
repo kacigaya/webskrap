@@ -31,21 +31,16 @@ from typing import Any, TypeVar
 from anyio import CancelScope
 
 from webskrap import display
-from webskrap.browser.actions import (
-    DEFAULT_ACTION_TIMEOUT_MS,
-    goto,
-)
+from webskrap.browser.actions import DEFAULT_ACTION_TIMEOUT_MS, goto
 from webskrap.browser.executable import find_executable
 from webskrap.browser.gpu import effective_gpu, require_lavapipe
 from webskrap.browser.process import LAUNCH_TIMEOUT_S as LAUNCH_TIMEOUT_S
 from webskrap.browser.process import PROXY_AUTH_MODULE as PROXY_AUTH_MODULE
 from webskrap.browser.process import _ps_command as _ps_command
-from webskrap.browser.process import _windows_process_start as _windows_process_start
 from webskrap.browser.process import _windows_session_running as _windows_session_running
 from webskrap.browser.process import kill_browser as kill_browser
 from webskrap.browser.process import proxy_auth_running as proxy_auth_running
 from webskrap.browser.process import session_running as session_running
-from webskrap.browser.session_state import SESSION_NAME_PATTERN as SESSION_NAME_PATTERN
 from webskrap.browser.session_state import (
     _acquire_session_operation_lock as _acquire_session_operation_lock,
 )
@@ -112,10 +107,7 @@ def sandbox_enabled(chromium_sandbox: bool | None = None) -> bool:
     """
     if chromium_sandbox is not None:
         return chromium_sandbox
-    value = os.environ.get(SANDBOX_ENV)
-    if value is None:
-        return True
-    return value.strip().lower() not in ("0", "false", "no", "off")
+    return os.environ.get(SANDBOX_ENV, "1").strip().lower() not in ("0", "false", "no", "off")
 
 
 async def chromium_executable() -> str:
@@ -554,17 +546,9 @@ async def open_session(
         if state is not None:
             _require_same_network(name, state, proxy_server, webrtc_ip_handling_policy)
             if credentials is not None and not state.get("proxy_auth_pid"):
-                msg = (
-                    f"session '{name}' is already running without proxy authentication. "
-                    f"Run: webskrap browser close --session {name}, then open it again"
-                )
-                raise WebSkrapError(msg, code=ErrorCode.USAGE)
+                raise _refuse_running(name, "without proxy authentication")
             if fake_media_devices and not state.get("fake_media_devices", False):
-                msg = (
-                    f"session '{name}' is already running without fake media devices. "
-                    f"Run: webskrap browser close --session {name}, then open it again"
-                )
-                raise WebSkrapError(msg, code=ErrorCode.USAGE)
+                raise _refuse_running(name, "without fake media devices")
             _require_same_launch(name, state, launch, explicit_profile=profile is not None)
 
         if state is None:
@@ -627,17 +611,13 @@ async def open_session(
                             kill_browser(pid, force=True)
                         await virtual.stop()
                 raise
-            display_state = (
-                {"display_pid": virtual.pid, "display_dir": str(virtual.directory)}
-                if virtual is not None
-                else {}
-            )
+            display_state: dict[str, Any] = {}
+            if virtual is not None:
+                display_state = {"display_pid": virtual.pid, "display_dir": str(virtual.directory)}
             try:
-                helper = (
-                    await start_proxy_auth(directory, port, credentials)
-                    if credentials is not None
-                    else None
-                )
+                helper = None
+                if credentials is not None:
+                    helper = await start_proxy_auth(directory, port, credentials)
                 state = {
                     "pid": pid,
                     "port": port,
@@ -727,12 +707,7 @@ def _require_same_launch(
         if asked[key] and state.get(key, _LAUNCH_DEFAULTS[key]) != value
     ]
     if mismatched:
-        msg = (
-            f"session '{name}' is already running with a different "
-            f"{', '.join(mismatched)}. Run: webskrap browser close --session {name}, "
-            "then open it again"
-        )
-        raise WebSkrapError(msg, code=ErrorCode.USAGE)
+        raise _refuse_running(name, f"with a different {', '.join(mismatched)}")
 
 
 def _stop_display(state: dict[str, Any]) -> None:
@@ -758,21 +733,21 @@ def _require_same_network(
         label
         for label, requested, running in (
             ("proxy", proxy_server, state.get("proxy_server")),
-            (
-                "WebRTC policy",
-                webrtc_ip_handling_policy,
-                state.get("webrtc_ip_handling_policy"),
-            ),
+            ("WebRTC policy", webrtc_ip_handling_policy, state.get("webrtc_ip_handling_policy")),
         )
         if requested is not None and requested != running
     ]
     if mismatched:
-        msg = (
-            f"session '{name}' is already running with a different "
-            f"{' and '.join(mismatched)}. Run: webskrap browser close --session {name}, "
-            "then open it again"
-        )
-        raise WebSkrapError(msg, code=ErrorCode.USAGE)
+        raise _refuse_running(name, f"with a different {' and '.join(mismatched)}")
+
+
+def _refuse_running(name: str, what: str) -> WebSkrapError:
+    """Return the usage error for a running session that cannot be reused as asked."""
+    msg = (
+        f"session '{name}' is already running {what}. "
+        f"Run: webskrap browser close --session {name}, then open it again"
+    )
+    return WebSkrapError(msg, code=ErrorCode.USAGE)
 
 
 def close_session(name: str, *, delete_data: bool = False) -> dict[str, Any]:
