@@ -186,9 +186,7 @@ async def click(page: CDPPage, box: Box) -> None:
     x, y = click_point(box, None)
     await cdp_dom.travel(page, x, y)
     await asyncio.sleep(uniform(0.2, 0.5))
-    await mouse_button(page, "mousePressed", x, y)
-    await asyncio.sleep(uniform(60, 140) / 1000)
-    await mouse_button(page, "mouseReleased", x, y)
+    await cdp_dom.click_at(page, x, y, 1, uniform(60, 140) / 1000)
 
 
 async def mouse_button(page: CDPPage, kind: str, x: float, y: float) -> None:

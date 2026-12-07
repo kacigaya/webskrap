@@ -4,13 +4,13 @@ from __future__ import annotations
 
 import asyncio
 import errno
-import json
 import os
 import re
 import time
 from pathlib import Path
 from typing import Any, BinaryIO
 
+from webskrap.driver.targets import read_json, write_private_json
 from webskrap.errors import ErrorCode, WebSkrapError
 from webskrap.security.paths import secure_directory
 
@@ -144,10 +144,7 @@ def state_path(directory: Path) -> Path:
 
 def read_state(directory: Path) -> dict[str, Any] | None:
     """Return a session's recorded state, or None when missing or unreadable."""
-    try:
-        state = json.loads(state_path(directory).read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return None
+    state = read_json(state_path(directory))
     if not isinstance(state, dict) or "pid" not in state or "port" not in state:
         return None
     return state
@@ -155,10 +152,7 @@ def read_state(directory: Path) -> dict[str, Any] | None:
 
 def write_state(directory: Path, state: dict[str, Any]) -> None:
     """Write a session's state file so readers never see a partial file."""
-    # Atomic replace: a concurrent action must never read a half-written file.
-    temp_path = state_path(directory).with_suffix(".json.tmp")
-    temp_path.write_text(json.dumps(state), encoding="utf-8")
-    os.replace(temp_path, state_path(directory))
+    write_private_json(state_path(directory), state)
 
 
 def is_session_dir(path: Path) -> bool:

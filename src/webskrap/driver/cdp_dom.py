@@ -628,10 +628,10 @@ async def _human_pointer(element: _Element, *, click_count: int = 0) -> None:
         if not await element.call(_HIT_TEST_FUNCTION, frame_x, frame_y):
             msg = f"another element covers the click point of: {element.description}"
             raise WebSkrapError(msg, code=ErrorCode.USAGE)
-        await _click(page, x, y, count, uniform(60, 140) / 1000)
+        await click_at(page, x, y, count, uniform(60, 140) / 1000)
 
 
-async def _click(page: CDPPage, x: float, y: float, count: int, hold_s: float = 0.0) -> None:
+async def click_at(page: CDPPage, x: float, y: float, count: int, hold_s: float = 0.0) -> None:
     """Press and release the left button at (x, y), holding it ``hold_s`` seconds."""
     press = {"x": x, "y": y, "button": "left", "clickCount": count}
     await page.send(
@@ -792,4 +792,4 @@ async def instant_click(page: CDPPage, target: str, *, click_count: int = 1) -> 
         y = box["y"] + box["height"] / 2 + element.offset[1]
         await _move(element.input_page, x, y)
         for count in range(1, click_count + 1):
-            await _click(element.input_page, x, y, count)
+            await click_at(element.input_page, x, y, count)

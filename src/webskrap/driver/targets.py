@@ -56,17 +56,17 @@ def _ordered_pages(order_file: Path, current: list[str], *, remember: bool = Tru
     opened while no command runs have no known order, as with Patchright,
     which reattaches for every command too.
     """
-    known = _read_json(order_file)
+    known = read_json(order_file)
     if not isinstance(known, list):
         known = []
     ordered = [target for target in known if target in current]
     ordered += [target for target in current if target not in ordered]
     if remember and ordered != known:
-        _write_ids(order_file, ordered)
+        write_private_json(order_file, ordered)
     return ordered
 
 
-def _read_json(path: Path) -> Any:
+def read_json(path: Path) -> Any:
     """Return the JSON in ``path``, or None when it is missing or not valid JSON."""
     try:
         return json.loads(path.read_text(encoding="utf-8"))
@@ -74,9 +74,9 @@ def _read_json(path: Path) -> Any:
         return None
 
 
-def _write_ids(path: Path, data: object) -> None:
+def write_private_json(path: Path, data: object) -> None:
+    """Replace ``path`` with ``data`` as JSON in one step, readable by the owner only."""
     temp = path.with_suffix(".tmp")
-    # Owner-only like the rest of the session directory; ids only, no data.
     fd = os.open(temp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     with os.fdopen(fd, "w", encoding="utf-8") as handle:
         json.dump(data, handle)
@@ -89,7 +89,7 @@ def saved_pointer(path: Path, target: str) -> tuple[float, float] | None:
     Each command connects anew, and Chromium keeps the last position, so the
     next path starts there. None when nothing valid is saved.
     """
-    saved = _read_json(path)
+    saved = read_json(path)
     point = saved.get(target) if isinstance(saved, dict) else None
     if (
         isinstance(point, list)
@@ -102,13 +102,13 @@ def saved_pointer(path: Path, target: str) -> tuple[float, float] | None:
 
 def save_pointer(path: Path, target: str, pointer: tuple[float, float], live: set[str]) -> None:
     """Record ``target``'s mouse position, dropping pages that are gone."""
-    saved = _read_json(path)
+    saved = read_json(path)
     kept = (
         {key: value for key, value in saved.items() if key in live}
         if isinstance(saved, dict)
         else {}
     )
-    _write_ids(path, {**kept, target: list(pointer)})
+    write_private_json(path, {**kept, target: list(pointer)})
 
 
 def current_page(directory: Path, pages: list[str]) -> str | None:
@@ -118,7 +118,7 @@ def current_page(directory: Path, pages: list[str]) -> str | None:
     popup or a new tab; else the selected tab while it is open; else the
     newest page, as Patchright's ``context.pages[-1]``.
     """
-    selection = _read_json(directory / TAB_SELECTION_FILE)
+    selection = read_json(directory / TAB_SELECTION_FILE)
     if not isinstance(selection, dict):
         return pages[-1] if pages else None
     known = selection.get("known")
@@ -130,7 +130,7 @@ def current_page(directory: Path, pages: list[str]) -> str | None:
 
 
 def _select(directory: Path, target: str, pages: list[str]) -> None:
-    _write_ids(directory / TAB_SELECTION_FILE, {"target": target, "known": pages})
+    write_private_json(directory / TAB_SELECTION_FILE, {"target": target, "known": pages})
 
 
 @asynccontextmanager

@@ -30,7 +30,7 @@ from pathlib import Path
 
 from webskrap.display._xvfb import DIRECTORY_PREFIX, STOP_TIMEOUT_S
 from webskrap.errors import ErrorCode, WebSkrapError
-from webskrap.security.process import windows_process_start
+from webskrap.security.process import ps_command, windows_process_start
 
 START_TIMEOUT_S = 30.0
 READY_FILE = "display.json"
@@ -182,12 +182,7 @@ def _is_helper(pid: int, directory: Path) -> bool:
     try:
         command = Path(f"/proc/{pid}/cmdline").read_bytes()
     except OSError:
-        result = subprocess.run(  # nosec B603  # noqa: S603
-            ["/bin/ps", "-ww", "-o", "command=", "-p", str(pid)],
-            capture_output=True,
-            check=False,
-        )
-        command = result.stdout if result.returncode == 0 else b""
+        command = ps_command(pid) or b""
     return str(directory).encode() in command
 
 

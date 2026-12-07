@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import math
 import struct
 import time
 from contextlib import suppress
@@ -100,8 +101,12 @@ async def page_state(page: CDPPage) -> dict[str, Any]:
     return {"url": state["url"], "title": state["title"]}
 
 
+#: History commands :func:`history` accepts, named after the 2.x Playwright methods.
+HISTORY_METHODS = ("go_back", "go_forward", "reload")
+
+
 async def history(page: CDPPage, method: str) -> dict[str, Any]:
-    """Run ``go_back``, ``go_forward`` or ``reload`` and wait for the load.
+    """Run a :data:`HISTORY_METHODS` command, wait for the load, and return the page state.
 
     Like Playwright, going past either end of the history does nothing. The
     session browser runs without the back/forward cache, so a move to another
@@ -110,8 +115,12 @@ async def history(page: CDPPage, method: str) -> dict[str, Any]:
     it, since no load follows.
 
     Raises:
-        WebSkrapError: ``timeout`` when neither signal arrives in time.
+        WebSkrapError: ``usage`` for another method, or ``timeout`` when
+            neither signal arrives in time.
     """
+    if method not in HISTORY_METHODS:
+        msg = f"history method must be one of {', '.join(HISTORY_METHODS)}"
+        raise WebSkrapError(msg, code=ErrorCode.USAGE)
     await page.enable_events()
     events = page.record("Page.lifecycleEvent", "Page.navigatedWithinDocument")
     try:
@@ -263,15 +272,26 @@ async def view(page: CDPPage) -> BrowserView:
 
 async def screenshot(
     page: CDPPage, path: Path, *, full_page: bool, target: str | None = None
-) -> dict[str, float] | None:
-    """Write a PNG of the viewport, the whole page, or one element to ``path``.
+) -> dict[str, Any]:
+    """Write a PNG to ``path``; return the page state plus ``path``.
 
-    Returns the element's clip when ``target`` is set, else None.
+    ``target`` (a CSS selector or snapshot ref, iframe refs included)
+    captures only that element's bounding box, reported as ``clip``.
+
+    Raises:
+        WebSkrapError: ``usage`` when ``target`` is combined with ``full_page``.
     """
+    if target is not None and not target.strip():
+        raise WebSkrapError("target cannot be blank", code=ErrorCode.USAGE)
+    if target is not None and full_page:
+        raise WebSkrapError("pass either a target or full_page, not both", code=ErrorCode.USAGE)
     clip = await cdp_dom.element_clip(page, target) if target is not None else None
     image = await page.screenshot(full_page=full_page, clip=clip)
     await asyncio.to_thread(path.write_bytes, image)
-    return clip
+    result = {**await page_state(page), "path": str(path)}
+    if clip is not None:
+        result["clip"] = clip
+    return result
 
 
 async def insert_text(page: CDPPage, text: str) -> dict[str, Any]:
@@ -295,6 +315,45 @@ async def _mouse(
     page.pointer = (x, y)
 
 
+def validate_mouse(
+    action: str,
+    x: float,
+    y: float,
+    *,
+    end_x: float | None = None,
+    end_y: float | None = None,
+    delta_x: float = 0,
+    delta_y: float = 0,
+    button: str = "left",
+) -> None:
+    """Reject invalid or ignored mouse arguments before connecting or acting."""
+    reason = None
+    if action not in {"click", "dblclick", "move", "scroll", "drag"}:
+        reason = "mouse action must be click, dblclick, move, scroll, or drag"
+    elif button not in {"left", "middle", "right"}:
+        reason = "button must be left, middle, or right"
+    elif action in {"move", "scroll"} and button != "left":
+        reason = "button is only used with click, dblclick, or drag"
+    elif any(
+        not math.isfinite(value)
+        for value in (x, y, end_x, end_y, delta_x, delta_y)
+        if value is not None
+    ):
+        reason = "mouse coordinates and deltas must be finite"
+    elif x < 0 or y < 0:
+        reason = "mouse coordinates must be non-negative"
+    elif action == "drag" and (end_x is None or end_y is None):
+        reason = "drag requires end_x and end_y"
+    elif action != "drag" and (end_x is not None or end_y is not None):
+        reason = "end_x and end_y are only used with drag"
+    elif action != "scroll" and (delta_x != 0 or delta_y != 0):
+        reason = "delta_x and delta_y are only used with scroll"
+    elif action == "scroll" and delta_x == 0 and delta_y == 0:
+        reason = "scroll requires a non-zero delta_x or delta_y"
+    if reason is not None:
+        raise WebSkrapError(reason, code=ErrorCode.USAGE)
+
+
 async def mouse_action(
     page: CDPPage,
     action: str,
@@ -307,10 +366,29 @@ async def mouse_action(
     delta_y: float = 0,
     button: str = "left",
 ) -> dict[str, Any]:
-    """Send trusted mouse input; arguments match :func:`browser_session.mouse_action`.
+    """Send trusted mouse input at viewport CSS coordinates from a fresh view.
 
-    The caller has validated the arguments and the viewport bounds.
+    Scroll targets the element under (x, y), including nested scroll areas.
+    Coordinate clicks hit whatever is visible there; prefer element_action
+    when a ref or selector identifies the intended element.
     """
+    validate_mouse(
+        action,
+        x,
+        y,
+        end_x=end_x,
+        end_y=end_y,
+        delta_x=delta_x,
+        delta_y=delta_y,
+        button=button,
+    )
+    geometry = await viewport(page)
+    points = [(x, y)]
+    if end_x is not None and end_y is not None:
+        points.append((end_x, end_y))
+    if any(not (0 <= px < geometry["width"] and 0 <= py < geometry["height"]) for px, py in points):
+        msg = "mouse coordinates are outside the viewport; take a fresh view before acting"
+        raise WebSkrapError(msg, code=ErrorCode.USAGE)
     pressed = _BUTTON_BITS.get(button, 1)
     # The cursor travels from where it last was instead of jumping.
     await cdp_dom.travel(page, x, y)

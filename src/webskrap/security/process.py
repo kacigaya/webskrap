@@ -8,6 +8,7 @@ instead.
 
 from __future__ import annotations
 
+import subprocess  # nosec B404  # noqa: S404 - fixed argv, never a shell
 import sys
 from datetime import UTC, datetime, timedelta
 
@@ -45,3 +46,14 @@ def windows_process_start(pid: int) -> datetime | None:
     ticks = (created.dwHighDateTime << 32) | created.dwLowDateTime
     # FILETIME counts 100 ns intervals since 1601-01-01 UTC.
     return datetime(1601, 1, 1, tzinfo=UTC) + timedelta(microseconds=ticks // 10)
+
+
+def ps_command(pid: int) -> bytes | None:
+    """Return a process's full command line from ``ps``, or None if it is gone."""
+    # Fixed argv, no shell; the PID is an int the caller recorded.
+    result = subprocess.run(  # nosec B603  # noqa: S603
+        ["/bin/ps", "-ww", "-o", "command=", "-p", str(pid)],
+        capture_output=True,
+        check=False,
+    )
+    return result.stdout if result.returncode == 0 else None

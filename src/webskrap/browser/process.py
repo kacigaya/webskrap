@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import os
 import signal
-import subprocess  # nosec B404  # noqa: S404 - fixed argv for Chromium, never a shell
 import sys
 from contextlib import suppress
 from datetime import datetime, timedelta
@@ -12,6 +11,7 @@ from pathlib import Path
 from typing import Any
 
 from webskrap.driver.launch import kill_windows_process_tree
+from webskrap.security.process import ps_command as _ps_command
 from webskrap.security.process import windows_process_start as _windows_process_start
 
 LAUNCH_TIMEOUT_S = 20.0
@@ -47,17 +47,6 @@ def session_running(directory: Path, state: dict[str, Any] | None) -> bool:
             return False
         return True
     return str(directory / "user-data").encode() in cmdline
-
-
-def _ps_command(pid: int) -> bytes | None:
-    """Return a process's full command line from ``ps``, or None if it is gone."""
-    # Fixed argv, no shell; the PID is an int this module recorded.
-    result = subprocess.run(  # nosec B603  # noqa: S603
-        ["/bin/ps", "-ww", "-o", "command=", "-p", str(pid)],
-        capture_output=True,
-        check=False,
-    )
-    return result.stdout if result.returncode == 0 else None
 
 
 def _windows_session_running(pid: int, created_at: str | None) -> bool:
