@@ -71,8 +71,6 @@ _OPCODE_TEXT, _OPCODE_CLOSE, _OPCODE_PING, _OPCODE_PONG = 0x1, 0x8, 0x9, 0xA
 
 def _mask(payload: bytes, key: bytes) -> bytes:
     """XOR ``payload`` with the 4-byte ``key``, as RFC 6455 masking requires."""
-    if not payload:
-        return payload
     repeated = (key * (len(payload) // 4 + 1))[: len(payload)]
     value = int.from_bytes(payload, "big") ^ int.from_bytes(repeated, "big")
     return value.to_bytes(len(payload), "big")

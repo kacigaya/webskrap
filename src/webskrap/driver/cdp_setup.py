@@ -31,7 +31,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import json
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncIterator, Callable, Coroutine
 from contextlib import asynccontextmanager, suppress
 from pathlib import Path
 from typing import Any
@@ -70,6 +70,14 @@ _WORKER_TYPES = _BROWSER_WORKER_TYPES | {"worker"}
 
 # A blank document served for an origin while its localStorage is restored.
 _BLANK_PAGE = base64.b64encode(b"<!doctype html><title></title>").decode()
+_background: set[asyncio.Task[None]] = set()
+
+
+def _spawn(work: Coroutine[Any, Any, None]) -> None:
+    """Run ``work`` as a task, kept referenced until it finishes."""
+    task = asyncio.create_task(work)
+    _background.add(task)
+    task.add_done_callback(_background.discard)
 
 
 async def prepare_page(page: CDPPage, config: SessionConfig, profile: BrowserProfile) -> None:
@@ -173,7 +181,6 @@ def _on_attached(
     answers no setup command until both resume it, so two setups wait for
     each other forever: page-level handlers only resume these workers.
     """
-    tasks: set[asyncio.Task[None]] = set()
 
     def attached(params: dict[str, Any]) -> None:
         info = params.get("targetInfo", {})
@@ -181,11 +188,9 @@ def _on_attached(
         child = CDPPage(connection, params["sessionId"], info.get("targetId", ""))
         child.default_timeout_s = timeout_s
         if kind in _BROWSER_WORKER_TYPES and not browser_level:
-            task = asyncio.create_task(_resume(child))
+            _spawn(_resume(child))
         else:
-            task = asyncio.create_task(_prepare_target(child, kind, config, commands))
-        tasks.add(task)
-        task.add_done_callback(tasks.discard)
+            _spawn(_prepare_target(child, kind, config, commands))
 
     return attached
 
@@ -280,12 +285,9 @@ async def intercept(
     """
     if not blocked and credentials is None:
         return
-    tasks: set[asyncio.Task[Any]] = set()
 
     def spawn(method: str, params: dict[str, Any]) -> None:
-        task = asyncio.create_task(_send_quietly(connection, session_id, method, params))
-        tasks.add(task)
-        task.add_done_callback(tasks.discard)
+        _spawn(_send_quietly(connection, session_id, method, params))
 
     def on_paused(params: dict[str, Any]) -> None:
         request = {"requestId": params["requestId"]}
@@ -321,10 +323,8 @@ async def _send_quietly(
 ) -> None:
     # The page may navigate or close while a request is paused; its id is then
     # gone and the browser answers with an error nobody needs.
-    try:
+    with suppress(WebSkrapError):
         await connection.send(method, params, session_id=session_id)
-    except WebSkrapError:
-        return
 
 
 def load_storage_state(state: Path | dict[str, Any]) -> dict[str, Any]:
@@ -425,21 +425,13 @@ async def apply_storage_state(browser: CDPBrowser, state: Path | dict[str, Any])
     if cookies:
         await browser.connection.send("Storage.setCookies", {"cookies": cookies})
     for origin in data.get("origins", []):
-        entries = [
-            [item["name"], item["value"]]
-            for item in origin.get("localStorage", [])
-            if "name" in item and "value" in item
-        ]
+        entries = [[item["name"], item["value"]] for item in origin.get("localStorage", [])]
         if entries:
-            await _write_local_storage(browser, str(origin["origin"]), entries)
-
-
-async def _write_local_storage(browser: CDPBrowser, origin: str, entries: list[list[str]]) -> None:
-    async with served_page(browser, origin.rstrip("/") + "/") as page:
-        await page.evaluate(
-            "(entries) => { for (const [k, v] of entries) localStorage.setItem(k, v); }",
-            entries,
-        )
+            async with served_page(browser, str(origin["origin"]).rstrip("/") + "/") as page:
+                await page.evaluate(
+                    "(entries) => { for (const [k, v] of entries) localStorage.setItem(k, v); }",
+                    entries,
+                )
 
 
 @asynccontextmanager
@@ -451,16 +443,11 @@ async def served_page(browser: CDPBrowser, url: str) -> AsyncIterator[CDPPage]:
     exit.
     """
     page = await browser.new_page()
-    tasks: set[asyncio.Task[Any]] = set()
     try:
 
         def serve_blank(params: dict[str, Any]) -> None:
             reply = {"requestId": params["requestId"], "responseCode": 200, "body": _BLANK_PAGE}
-            task = asyncio.create_task(
-                _send_quietly(page.connection, page.session_id, "Fetch.fulfillRequest", reply)
-            )
-            tasks.add(task)
-            task.add_done_callback(tasks.discard)
+            _spawn(_send_quietly(page.connection, page.session_id, "Fetch.fulfillRequest", reply))
 
         page.connection.on("Fetch.requestPaused", serve_blank, session_id=page.session_id)
         await page.send("Fetch.enable", {"patterns": [{"urlPattern": "*"}]})

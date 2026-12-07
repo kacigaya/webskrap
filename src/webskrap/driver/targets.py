@@ -56,10 +56,7 @@ def _ordered_pages(order_file: Path, current: list[str], *, remember: bool = Tru
     opened while no command runs have no known order, as with Patchright,
     which reattaches for every command too.
     """
-    try:
-        known = json.loads(order_file.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        known = []
+    known = _read_json(order_file)
     if not isinstance(known, list):
         known = []
     ordered = [target for target in known if target in current]
@@ -67,6 +64,14 @@ def _ordered_pages(order_file: Path, current: list[str], *, remember: bool = Tru
     if remember and ordered != known:
         _write_ids(order_file, ordered)
     return ordered
+
+
+def _read_json(path: Path) -> Any:
+    """Return the JSON in ``path``, or None when it is missing or not valid JSON."""
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
 
 
 def _write_ids(path: Path, data: object) -> None:
@@ -84,10 +89,7 @@ def saved_pointer(path: Path, target: str) -> tuple[float, float] | None:
     Each command connects anew, and Chromium keeps the last position, so the
     next path starts there. None when nothing valid is saved.
     """
-    try:
-        saved = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return None
+    saved = _read_json(path)
     point = saved.get(target) if isinstance(saved, dict) else None
     if (
         isinstance(point, list)
@@ -100,10 +102,7 @@ def saved_pointer(path: Path, target: str) -> tuple[float, float] | None:
 
 def save_pointer(path: Path, target: str, pointer: tuple[float, float], live: set[str]) -> None:
     """Record ``target``'s mouse position, dropping pages that are gone."""
-    try:
-        saved = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        saved = {}
+    saved = _read_json(path)
     kept = (
         {key: value for key, value in saved.items() if key in live}
         if isinstance(saved, dict)
@@ -119,10 +118,7 @@ def current_page(directory: Path, pages: list[str]) -> str | None:
     popup or a new tab; else the selected tab while it is open; else the
     newest page, as Patchright's ``context.pages[-1]``.
     """
-    try:
-        selection = json.loads((directory / TAB_SELECTION_FILE).read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        selection = None
+    selection = _read_json(directory / TAB_SELECTION_FILE)
     if not isinstance(selection, dict):
         return pages[-1] if pages else None
     known = selection.get("known")
@@ -212,9 +208,8 @@ async def attach(
         if target_id is None:
             if read_only:
                 raise WebSkrapError("No browser tab is open")
-            target_id = (await connection.send("Target.createTarget", {"url": "about:blank"}))[
-                "targetId"
-            ]
+            created_target = await connection.send("Target.createTarget", {"url": "about:blank"})
+            target_id = created_target["targetId"]
         attached = await connection.send(
             "Target.attachToTarget", {"targetId": target_id, "flatten": True}
         )

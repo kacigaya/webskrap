@@ -6,19 +6,16 @@ import asyncio
 import base64
 import struct
 import time
-from collections.abc import Awaitable
 from contextlib import suppress
 from pathlib import Path
-from typing import Any, TypeVar
+from typing import Any
 
 from webskrap.config.models import ElementState, LoadState
 from webskrap.driver import cdp_dom
-from webskrap.driver.cdp import CDPError, CDPPage
+from webskrap.driver.cdp import CDPPage, _raise_for_exception
 from webskrap.driver.polling import _POLL_S, _within, poll
 from webskrap.driver.view_types import BrowserView, Viewport
 from webskrap.errors import ErrorCode, WebSkrapError
-
-T = TypeVar("T")
 
 _STATE_SCRIPT = "({ url: location.href, title: document.title })"
 _VIEWPORT_SCRIPT = (
@@ -92,13 +89,6 @@ _SERIALIZE_FUNCTION = """async function () {
   };
   return walk(value);
 }"""
-#: CDP ``unserializableValue`` strings for primitives JSON cannot carry.
-_UNSERIALIZABLE: dict[str, float] = {
-    "NaN": float("nan"),
-    "Infinity": float("inf"),
-    "-Infinity": float("-inf"),
-    "-0": -0.0,
-}
 # networkidle has no live event to subscribe to after the fact; this quiet
 # window matches the 500 ms Chromium's own networkIdle lifecycle event uses.
 _NETWORK_QUIET_S = 0.5
@@ -209,7 +199,7 @@ async def evaluate(page: CDPPage, expression: str) -> Any:
         if unserializable is not None:
             if unserializable.endswith("n"):
                 return int(unserializable[:-1])
-            return _UNSERIALIZABLE.get(unserializable)
+            return float(unserializable)
         return remote.get("value")
     try:
         value = await page.send(
@@ -227,13 +217,6 @@ async def evaluate(page: CDPPage, expression: str) -> Any:
     finally:
         with suppress(WebSkrapError):
             await page.send("Runtime.releaseObject", {"objectId": object_id})
-
-
-def _raise_for_exception(result: dict[str, Any]) -> None:
-    if "exceptionDetails" in result:
-        details = result["exceptionDetails"]
-        description = details.get("exception", {}).get("description") or details.get("text")
-        raise CDPError(f"page script failed: {description}")
 
 
 async def viewport(page: CDPPage) -> Viewport:
@@ -437,14 +420,6 @@ async def wait_for(
     return {**await page_state(page), "matched": condition}
 
 
-async def _within_or_timeout(awaitable: Awaitable[T], deadline: float, timeout_ms: float) -> T:
-    try:
-        return await _within(awaitable, deadline)
-    except TimeoutError as exc:
-        msg = f"timed out after {timeout_ms:.0f}ms waiting for load state networkidle"
-        raise WebSkrapError(msg, code=ErrorCode.TIMEOUT) from exc
-
-
 async def _wait_load_state(page: CDPPage, load_state: LoadState, timeout_ms: float) -> None:
     """Wait until the current document reached ``load_state``, within ``timeout_ms``.
 
@@ -476,26 +451,29 @@ async def _wait_load_state(page: CDPPage, load_state: LoadState, timeout_ms: flo
         if network is None:
             return
         count_script = "performance.getEntriesByType('resource').length"
-        last = await _within_or_timeout(page.evaluate(count_script), deadline, timeout_ms)
-        quiet_since = time.monotonic()
-        seen = 0
-        while True:
-            for method, params in network.events[seen:]:
-                request = params.get("requestId", "")
-                if method == "Network.requestWillBeSent":
-                    in_flight.add(request)
-                else:
-                    in_flight.discard(request)
-            seen = len(network.events)
-            current = await _within_or_timeout(page.evaluate(count_script), deadline, timeout_ms)
-            if in_flight or current != last:
-                last, quiet_since = current, time.monotonic()
-            elif time.monotonic() - quiet_since >= _NETWORK_QUIET_S:
-                return
-            if time.monotonic() >= deadline:
-                msg = f"timed out after {timeout_ms:.0f}ms waiting for load state networkidle"
-                raise WebSkrapError(msg, code=ErrorCode.TIMEOUT)
-            await asyncio.sleep(_POLL_S)
+        try:
+            last = await _within(page.evaluate(count_script), deadline)
+            quiet_since = time.monotonic()
+            seen = 0
+            while True:
+                for method, params in network.events[seen:]:
+                    request = params.get("requestId", "")
+                    if method == "Network.requestWillBeSent":
+                        in_flight.add(request)
+                    else:
+                        in_flight.discard(request)
+                seen = len(network.events)
+                current = await _within(page.evaluate(count_script), deadline)
+                if in_flight or current != last:
+                    last, quiet_since = current, time.monotonic()
+                elif time.monotonic() - quiet_since >= _NETWORK_QUIET_S:
+                    return
+                if time.monotonic() >= deadline:
+                    raise TimeoutError
+                await asyncio.sleep(_POLL_S)
+        except TimeoutError as exc:
+            msg = f"timed out after {timeout_ms:.0f}ms waiting for load state networkidle"
+            raise WebSkrapError(msg, code=ErrorCode.TIMEOUT) from exc
     finally:
         if network is not None:
             network.stop()

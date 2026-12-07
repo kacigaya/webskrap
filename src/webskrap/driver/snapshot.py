@@ -12,7 +12,9 @@ from webskrap.driver.cdp import CDPError, CDPPage
 from webskrap.driver.cdp_dom import (
     _STATE_FUNCTION,
     Frame,
+    _evaluate,
     _find,
+    _indexed,
     _locate,
     _object_group,
     _stale,
@@ -35,6 +37,16 @@ _SNAPSHOT_SCRIPT = r"""({depth: maxDepth, boxes, offsetX, offsetY, refToken}, sc
   const FROM_CONTENT = new Set(['button', 'link', 'heading', 'cell', 'columnheader',
     'rowheader', 'option', 'tab', 'menuitem', 'menuitemcheckbox', 'menuitemradio',
     'treeitem', 'checkbox', 'radio', 'switch', 'tooltip']);
+  const ROLE_BY_TAG = new Map(Object.entries({
+    ARTICLE: 'article', ASIDE: 'complementary', BLOCKQUOTE: 'blockquote', BUTTON: 'button',
+    SUMMARY: 'button', CODE: 'code', DD: 'definition', DT: 'term', DETAILS: 'group',
+    FIELDSET: 'group', DIALOG: 'dialog', FIGURE: 'figure', H1: 'heading', H2: 'heading',
+    H3: 'heading', H4: 'heading', H5: 'heading', H6: 'heading', HR: 'separator',
+    IFRAME: 'iframe', LI: 'listitem', MAIN: 'main', METER: 'meter', NAV: 'navigation',
+    OL: 'list', UL: 'list', MENU: 'list', OPTION: 'option', OUTPUT: 'status', P: 'paragraph',
+    PROGRESS: 'progressbar', TABLE: 'table', TBODY: 'rowgroup', THEAD: 'rowgroup',
+    TFOOT: 'rowgroup', TD: 'cell', TEXTAREA: 'textbox', TR: 'row',
+  }));
   const norm = (text) => (text || '').replace(/[\s\u001c-\u001e\u0085]+/g, ' ').trim();
   const clip = (text) => text.length > 200 ? text.slice(0, 199) + '…' : text;
   const quote = (text) => JSON.stringify(text).replace(/[\u0085\u2028\u2029]/g,
@@ -55,45 +67,17 @@ _SNAPSHOT_SCRIPT = r"""({depth: maxDepth, boxes, offsetX, offsetY, refToken}, sc
   const role = (e) => {
     const explicit = norm(e.getAttribute('role')).split(' ')[0];
     if (explicit) return explicit;
-    const tag = e.tagName;
-    switch (tag) {
+    switch (e.tagName) {
       case 'A': case 'AREA': return e.hasAttribute('href') ? 'link' : null;
-      case 'ARTICLE': return 'article';
-      case 'ASIDE': return 'complementary';
-      case 'BLOCKQUOTE': return 'blockquote';
-      case 'BUTTON': case 'SUMMARY': return 'button';
-      case 'CODE': return 'code';
-      case 'DD': return 'definition';
-      case 'DT': return 'term';
-      case 'DETAILS': case 'FIELDSET': return 'group';
-      case 'DIALOG': return 'dialog';
-      case 'FIGURE': return 'figure';
       case 'FOOTER': return inLandmark(e) ? null : 'contentinfo';
       case 'FORM': return name(e, 'form') ? 'form' : null;
-      case 'H1': case 'H2': case 'H3': case 'H4': case 'H5': case 'H6': return 'heading';
       case 'HEADER': return inLandmark(e) ? null : 'banner';
-      case 'HR': return 'separator';
-      case 'IFRAME': return 'iframe';
       case 'IMG': return e.getAttribute('alt') === '' ? null : 'img';
       case 'INPUT': return inputRole(e);
-      case 'LI': return 'listitem';
-      case 'MAIN': return 'main';
-      case 'METER': return 'meter';
-      case 'NAV': return 'navigation';
-      case 'OL': case 'UL': case 'MENU': return 'list';
-      case 'OPTION': return 'option';
-      case 'OUTPUT': return 'status';
-      case 'P': return 'paragraph';
-      case 'PROGRESS': return 'progressbar';
       case 'SECTION': return name(e, 'region') ? 'region' : null;
       case 'SELECT': return e.multiple || e.size > 1 ? 'listbox' : 'combobox';
-      case 'TABLE': return 'table';
-      case 'TBODY': case 'THEAD': case 'TFOOT': return 'rowgroup';
-      case 'TD': return 'cell';
       case 'TH': return e.getAttribute('scope') === 'row' ? 'rowheader' : 'columnheader';
-      case 'TEXTAREA': return 'textbox';
-      case 'TR': return 'row';
-      default: return null;
+      default: return ROLE_BY_TAG.get(e.tagName) ?? null;
     }
   };
   // Name from content: visible text, plus image alt text and aria-labels of
@@ -132,14 +116,9 @@ _SNAPSHOT_SCRIPT = r"""({depth: maxDepth, boxes, offsetX, offsetY, refToken}, sc
       const alt = norm(e.getAttribute('alt'));
       if (alt) return clip(alt);
     }
-    if (tag === 'FIELDSET') {
-      const legend = e.querySelector(':scope > legend');
-      if (legend) return clip(norm(legend.innerText));
-    }
-    if (tag === 'TABLE') {
-      const caption = e.querySelector(':scope > caption');
-      if (caption) return clip(norm(caption.innerText));
-    }
+    const caption = tag === 'FIELDSET' ? e.querySelector(':scope > legend')
+      : tag === 'TABLE' ? e.querySelector(':scope > caption') : null;
+    if (caption) return clip(norm(caption.innerText));
     if (FROM_CONTENT.has(r)) {
       const text = visibleText(e);
       if (text) return clip(text);
@@ -319,15 +298,9 @@ async def snapshot(
         if limit is not None and level >= limit:
             continue
         prefix = f"f{frame_key(frame.page.target_id)}"
+        rest = None if limit is None else limit - level
         try:
-            inner, inner_refs = await _frame_snapshot(
-                frame,
-                None if limit is None else limit - level,
-                prefix,
-                None,
-                boxes,
-                pattern,
-            )
+            inner, inner_refs = await _frame_snapshot(frame, rest, prefix, None, boxes, pattern)
         except WebSkrapError as exc:
             if pattern is not None and exc.code in (ErrorCode.USAGE, ErrorCode.INTERNAL):
                 raise
@@ -428,26 +401,11 @@ async def _frame_snapshot(
                 },
             )
         else:
-            result = await page.send(
-                "Runtime.evaluate",
-                {
-                    "expression": f"({_SNAPSHOT_SCRIPT})({json.dumps(options)})",
-                    "contextId": world,
-                    "returnByValue": False,
-                    "objectGroup": group,
-                },
-            )
+            expression = f"({_SNAPSHOT_SCRIPT})({json.dumps(options)})"
+            result = await _evaluate(page, expression, world, group)
         if "exceptionDetails" in result:
             raise CDPError("snapshot script failed")
-        properties = await page.send(
-            "Runtime.getProperties",
-            {"objectId": result["result"]["objectId"], "ownProperties": True},
-        )
-        by_index = {
-            int(item["name"]): item["value"]
-            for item in properties["result"]
-            if item["name"].isdigit() and "value" in item
-        }
+        by_index = await _indexed(page, result["result"]["objectId"])
         text = str(by_index[0]["value"])
         if pattern is not None:
             text, _ = await matching_snapshot(text, pattern, len(text), keep_frames=True)

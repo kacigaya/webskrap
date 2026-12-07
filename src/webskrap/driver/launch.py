@@ -94,11 +94,9 @@ def _stop_process(process: subprocess.Popen[bytes], timeout_s: float) -> None:
     process would leave them holding the profile. Windows has no process
     groups, so ``taskkill /T`` stops the tree there.
     """
-    try:
+    with contextlib.suppress(subprocess.TimeoutExpired):
         process.wait(timeout=timeout_s)
         return
-    except subprocess.TimeoutExpired:
-        pass
     if sys.platform == "win32":
         kill_windows_process_tree(process.pid)
     else:
