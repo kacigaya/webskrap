@@ -12,7 +12,7 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Awaitable, Callable
 from pathlib import Path
-from typing import Annotated, Any, NoReturn, TypeVar
+from typing import Annotated, Any, TypeVar
 
 import typer
 from rich.console import Console
@@ -39,8 +39,10 @@ from webskrap.errors import (
     is_sandbox_failure,
 )
 from webskrap.interfaces.browser_cli import (
+    FakeMediaDevicesOption,
     FormatOption,
     GpuOption,
+    NoSandboxOption,
     ProfileOption,
     SolveCloudflareOption,
     SolveDatadomeOption,
@@ -57,7 +59,7 @@ from webskrap.interfaces.cli_output import (
     print_json,
     stderr_console,
 )
-from webskrap.interfaces.cli_schema import describe_command as describe_command
+from webskrap.interfaces.cli_schema import describe_command
 from webskrap.scraping.client import WebSkrapClient
 from webskrap.scraping.results import shape_fetch_result, shape_search_result
 
@@ -75,7 +77,6 @@ UserDataDirOption = Annotated[
     Path | None,
     typer.Option("--user-data-dir", help="Persistent browser profile directory."),
 ]
-OutputFormatOption = FormatOption
 DeclineCookiesTimeoutMsOption = Annotated[
     float,
     typer.Option(
@@ -111,22 +112,11 @@ MaskHeadlessUserAgentOption = Annotated[
         ),
     ),
 ]
-FakeMediaDevicesOption = Annotated[
-    bool,
-    typer.Option("--fake-media-devices", help="Use synthetic Chromium camera and microphone."),
-]
 LaunchArgsOption = Annotated[
     list[str] | None,
     typer.Option(
         "--launch-arg",
         help="Additional browser launch argument. Repeat for multiple args.",
-    ),
-]
-NoSandboxOption = Annotated[
-    bool,
-    typer.Option(
-        "--no-sandbox",
-        help="Disable Chromium's OS sandbox (weakens isolation; only where it cannot start).",
     ),
 ]
 WebrtcIpHandlingPolicyOption = Annotated[
@@ -176,13 +166,7 @@ def profiles_command(
         print_json({"profiles": [profile.model_dump(mode="json") for profile in profiles]})
         return
 
-    table = Table(title="WebSkrap Profiles")
-    table.add_column("Name")
-    table.add_column("Viewport")
-    table.add_column("Locale")
-    table.add_column("Timezone")
-    table.add_column("Mobile")
-
+    table = Table("Name", "Viewport", "Locale", "Timezone", "Mobile", title="WebSkrap Profiles")
     for profile in profiles:
         table.add_row(
             profile.name,
@@ -213,9 +197,7 @@ def schema_command(
         print_json(schema)
         return
 
-    table = Table(title="WebSkrap Commands")
-    table.add_column("Command")
-    table.add_column("Summary")
+    table = Table("Command", "Summary", title="WebSkrap Commands")
     for path, summary in _walk_command_summaries(schema, ()):
         table.add_row(path, summary)
     console.print(table)
@@ -273,7 +255,7 @@ def fetch_command(
         Path | None,
         typer.Option("--output", "-o", help="Write fetched content to this file."),
     ] = None,
-    output_format: OutputFormatOption = "human",
+    output_format: FormatOption = "human",
     max_chars: Annotated[
         int,
         typer.Option("--max-chars", min=0, help="Maximum JSON text characters."),
@@ -435,7 +417,7 @@ def search_command(
     profile: ProfileOption = "desktop-chrome",
     channel: ChannelOption = "chrome",
     user_data_dir: UserDataDirOption = None,
-    output_format: OutputFormatOption = "human",
+    output_format: FormatOption = "human",
     timeout_ms: Annotated[
         float,
         typer.Option("--timeout-ms", min=1, help="Navigation timeout."),
@@ -523,62 +505,25 @@ def search_command(
 
 def _session_config(
     *,
-    channel: str | None,
     no_sandbox: bool,
-    user_data_dir: Path | None,
     timeout_ms: float,
-    resource_policy: ResourcePolicy,
-    decline_cookies: bool,
-    decline_cookies_timeout_ms: float,
     profile_mode: str,
-    reduce_fingerprint_surface: bool,
-    mask_headless_user_agent: bool,
-    virtual_display: bool,
-    gpu: GpuBackend,
-    fake_media_devices: bool,
     launch_args: list[str],
     webrtc_ip_handling_policy: str | None,
-    solve_cloudflare: bool = False,
-    solve_datadome: bool = False,
-    solve_perimeterx: bool = False,
-    solve_recaptcha: bool = False,
+    **options: Any,
 ) -> SessionConfig:
     """Build the headless session config that ``fetch`` and ``search`` share."""
     return SessionConfig(
         headless=True,
-        channel=channel,
         chromium_sandbox=sandbox_enabled(False if no_sandbox else None),
-        user_data_dir=user_data_dir,
         navigation_timeout_ms=timeout_ms,
-        resource_policy=resource_policy,
-        decline_cookies=decline_cookies,
-        decline_cookies_timeout_ms=decline_cookies_timeout_ms,
-        solve_cloudflare=solve_cloudflare,
-        solve_datadome=solve_datadome,
-        solve_perimeterx=solve_perimeterx,
-        solve_recaptcha=solve_recaptcha,
         profile_mode=parse_cli_value(profile_mode, parse_profile_mode),
-        reduce_fingerprint_surface=reduce_fingerprint_surface,
-        mask_headless_user_agent=mask_headless_user_agent,
-        virtual_display=virtual_display,
-        gpu=gpu,
-        fake_media_devices=fake_media_devices,
         launch_args=launch_args,
         webrtc_ip_handling_policy=parse_cli_value(
             webrtc_ip_handling_policy, parse_webrtc_ip_handling_policy
         ),
+        **options,
     )
-
-
-def _fail_launch(exc: Exception, output_format: OutputFormat) -> NoReturn:
-    """Report an unlaunchable browser the way `doctor` does, not as a traceback."""
-    if is_sandbox_failure(exc):
-        # The first line only says the browser closed; the cause is in the
-        # browser log below it.
-        message = "Browser did not launch: Chromium's OS sandbox could not start"
-        fail(WebSkrapError(message, code=ErrorCode.SANDBOX), output_format)
-    message = f"Browser did not launch: {first_line(exc)}"
-    fail(WebSkrapError(message, code=ErrorCode.BROWSER_LAUNCH), output_format)
 
 
 async def _run_command(
@@ -602,8 +547,14 @@ async def _run_command(
     except (typer.Exit, typer.Abort, typer.BadParameter):
         raise
     except Exception as exc:
-        if is_launch_failure(exc) or is_sandbox_failure(exc):
-            _fail_launch(exc, output_format)
+        if is_sandbox_failure(exc):
+            # The first line only says the browser closed; the cause is in the
+            # browser log below it.
+            message = "Browser did not launch: Chromium's OS sandbox could not start"
+            fail(WebSkrapError(message, code=ErrorCode.SANDBOX), output_format)
+        if is_launch_failure(exc):
+            message = f"Browser did not launch: {first_line(exc)}"
+            fail(WebSkrapError(message, code=ErrorCode.BROWSER_LAUNCH), output_format)
         fail(exc, output_format)
 
 
