@@ -2,6 +2,7 @@ version: 2
 
 updates:
   - package-ecosystem: uv
+    assignees: ["kacigaya"]
     directory: /
     schedule:
       interval: weekly
@@ -16,6 +17,7 @@ updates:
   # Actions are pinned by tag, so a compromised or abandoned action is only
   # caught by watching for updates.
   - package-ecosystem: github-actions
+    assignees: ["kacigaya"]
     directory: /
     schedule:
       interval: weekly
@@ -26,6 +28,7 @@ updates:
   # The docs site ships only to GitHub Pages, never to PyPI, but it is still
   # published JavaScript. `bun audit` runs in the Pages workflow.
   - package-ecosystem: npm
+    assignees: ["kacigaya"]
     directory: /web
     schedule:
       interval: weekly
