@@ -373,6 +373,8 @@ def _valid_cookie(cookie: object) -> bool:
         and isinstance(expires, int | float)
         and not isinstance(expires, bool)
         and cookie.get("sameSite", "Lax") in ("Strict", "Lax", "None")
+        and isinstance(cookie.get("partitionKey", ""), str)
+        and isinstance(cookie.get("_crHasCrossSiteAncestor", True), bool)
     )
 
 
@@ -409,6 +411,11 @@ def _cookie_param(cookie: dict[str, Any]) -> dict[str, Any]:
         param["expires"] = expires
     if cookie.get("sameSite") in ("Strict", "Lax", "None"):
         param["sameSite"] = cookie["sameSite"]
+    if cookie.get("partitionKey"):
+        param["partitionKey"] = {
+            "topLevelSite": cookie["partitionKey"],
+            "hasCrossSiteAncestor": cookie.get("_crHasCrossSiteAncestor", True),
+        }
     return param
 
 
