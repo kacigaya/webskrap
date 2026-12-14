@@ -224,6 +224,33 @@ def test_close_all_and_list_ignore_non_session_directories(tmp_path: Path) -> No
     assert (tmp_path / "backup").is_dir()
 
 
+def test_close_deletes_profiles_unless_kept(tmp_path: Path) -> None:
+    for name in ("temp", "kept"):
+        (tmp_path / name / "user-data").mkdir(parents=True)
+    (tmp_path / "kept" / browser_session.KEEP_DATA_MARKER).touch()
+
+    listed = runner.invoke(cli.app, ["browser", "list", "--format", "json"], env=_env(tmp_path))
+    assert [entry["keep_data"] for entry in json.loads(listed.output)["sessions"]] == [True, False]
+
+    kept = runner.invoke(cli.app, ["browser", "close", "--all", "--keep-data"], env=_env(tmp_path))
+    assert kept.exit_code == 0, kept.output
+    assert (tmp_path / "temp").is_dir()
+
+    result = runner.invoke(
+        cli.app, ["browser", "close", "--all", "--format", "json"], env=_env(tmp_path)
+    )
+
+    assert result.exit_code == 0, result.output
+    assert json.loads(result.output) == {
+        "closed": [
+            {"session": "kept", "deleted_data": False},
+            {"session": "temp", "deleted_data": True},
+        ]
+    }
+    assert not (tmp_path / "temp").exists()
+    assert (tmp_path / "kept" / "user-data").is_dir()
+
+
 def test_close_unknown_session_fails(tmp_path: Path) -> None:
     result = runner.invoke(cli.app, ["browser", "close", "-s", "ghost"], env=_env(tmp_path))
 
@@ -354,6 +381,7 @@ def test_browser_session_lifecycle(persistent_session_env: Path) -> None:
             {
                 "session": "default",
                 "running": True,
+                "keep_data": False,
                 "pid": sessions[0]["pid"],
                 "port": sessions[0]["port"],
                 "chromium_sandbox": sessions[0]["chromium_sandbox"],

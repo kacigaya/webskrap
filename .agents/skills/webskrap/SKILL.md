@@ -70,6 +70,10 @@ Use a one-shot fetch for one page. Use a persistent browser only when state or
 interaction must survive between operations. Do not repeatedly fetch a page to
 drive a multi-step flow.
 
+Closing a browser session deletes its profile. Open with `--keep-data` (MCP
+`keep_data=true`) only when cookies or logins must survive the close.
+`close --delete-data` (MCP `delete_data=true`) deletes a kept profile.
+
 Read only the reference needed for the task:
 
 - [Python API](references/python-api.md): sessions, pages, profile modes, consent, links,

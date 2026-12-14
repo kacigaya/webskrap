@@ -311,12 +311,14 @@ JSON carries it in `blocked`. The page stays open.
 
 Name sessions with `-s/--session` (default `default`) and list them with
 `webskrap browser list`. Each session keeps its browser profile under
-`~/.webskrap/browser/<name>/`, so cookies and logins persist across `open` and
-`close`. Set `WEBSKRAP_BROWSER_DIR` to change the root. On POSIX the
-directories are created `0700` because they hold cookies and logged-in state.
-They are not encrypted. Remove a session's profile with
-`webskrap browser close --delete-data`, or stop every session with
-`close --all`. A root you create yourself through `WEBSKRAP_BROWSER_DIR` keeps
+`~/.webskrap/browser/<name>/` while it runs. `close` deletes the profile. To
+keep cookies and logins for the next `open`, open the session with
+`--keep-data`. That choice stays with the profile, and `list` reports it as
+`keep_data`. `close --delete-data` deletes a kept profile, and
+`close --keep-data` keeps any profile for this close. Set
+`WEBSKRAP_BROWSER_DIR` to change the root. On POSIX the directories are created
+`0700` because they hold cookies and logged-in state. They are not encrypted.
+`close --all` stops every session. A root you create yourself through `WEBSKRAP_BROWSER_DIR` keeps
 its own permissions.
 
 Open and close for one session are serialized across processes, so concurrent

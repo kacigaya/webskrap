@@ -78,7 +78,7 @@ python -m webskrap.interfaces.mcp_server
 | `browser_watch` | Private live viewer link with optional scroll and control access. Expires after 15 minutes. |
 | `browser_screenshot` | Screenshot the current page to a PNG file. |
 | `browser_eval` | Evaluate JavaScript and return the result. |
-| `browser_close` | Close a session (`delete_data` removes its profile). |
+| `browser_close` | Close a session and delete its profile, unless it was opened with `keep_data`. |
 | `browser_list` | List sessions and whether each is running. |
 | `browser_tabs` | List, open, select, or close tabs. Other tools act on the current tab. |
 
@@ -213,11 +213,12 @@ The `browser_*` tools drive the same persistent sessions as
 calls. Every other tool reconnects to it over CDP. The launch uses the same
 automation and virtual-screen flags as `stealth_fetch`. Sessions are named
 (`session`, default `default`) and keep their profile under
-`~/.webskrap/browser/<name>/`, so cookies and logins persist. Set
-`WEBSKRAP_BROWSER_DIR` to move the root.
+`~/.webskrap/browser/<name>/` while they run. Closing a session deletes its
+profile. Pass `keep_data: true` to `browser_open` to keep cookies and logins
+for the next open. Set `WEBSKRAP_BROWSER_DIR` to move the root.
 
-A browser the MCP server launched closes when the server shuts down cleanly,
-and its profile stays on disk. A session opened with `webskrap browser open`
+A browser the MCP server launched closes when the server shuts down cleanly.
+Its profile is deleted unless the session was opened with `keep_data`. A session opened with `webskrap browser open`
 keeps running, even when MCP tools use it. To also close the server's own
 browsers after a period with no browser tool calls, set
 `WEBSKRAP_BROWSER_IDLE_TIMEOUT_S` (seconds) before you start the server. It is
@@ -258,7 +259,8 @@ A typical flow:
    timing, so they take longer than `fill`. See
    [Humanizer](/docs/user-guide/humanizer/).
 4. Read results with `browser_eval` or `browser_screenshot`.
-5. Call `browser_close` when done. Pass `delete_data: true` to drop the
+5. Call `browser_close` when done. It deletes the profile unless the session
+   was opened with `keep_data: true`. Pass `delete_data: true` to delete a kept
    profile.
 
 Snapshots default to `depth=6`. Pass `depth: null` for the full tree. Use

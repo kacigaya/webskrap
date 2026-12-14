@@ -78,6 +78,7 @@ def test_diagnose_lists_sessions_even_when_the_browser_is_broken(
         {
             "session": "shop",
             "running": False,
+            "keep_data": False,
             "pid": None,
             "port": None,
             "chromium_sandbox": None,

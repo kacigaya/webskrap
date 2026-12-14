@@ -80,7 +80,7 @@ async def close_owned_sessions(*, idle_s: float | None = None) -> None:
     With ``idle_s``, only sessions with no running action and no browser tool
     call for that many seconds close. A session is closed only while it still
     runs the browser this server launched, so one the CLI reopened is kept.
-    Profile data stays on disk.
+    Its profile is deleted unless the session was opened with keep_data.
     """
     now = monotonic()
     for name, owned in list(_owned.items()):
@@ -139,6 +139,7 @@ async def browser_open(
     solve_perimeterx: bool = False,
     solve_recaptcha: bool = False,
     device_scale_factor: float | None = None,
+    keep_data: bool = False,
 ) -> dict[str, Any]:
     """Start (or reuse) a persistent browser session with no visible window.
 
@@ -146,10 +147,10 @@ async def browser_open(
     every browser_* tool reconnects to it over CDP. A browser this server
     launched closes when the server shuts down (or after
     WEBSKRAP_BROWSER_IDLE_TIMEOUT_S seconds without a browser tool call, when
-    the operator sets it); one the CLI opened keeps running. The session's
-    profile persists on disk (owner-readable only), so cookies and logins
-    survive close/open. Shares sessions with the
-    `webskrap browser` CLI.
+    the operator sets it); one the CLI opened keeps running. Closing the
+    session deletes its profile unless keep_data is true; a kept profile
+    (owner-readable only) keeps cookies and logins for the next open. Shares
+    sessions with the `webskrap browser` CLI.
 
     The browser keeps Chromium's OS sandbox. Environments that cannot sandbox
     must set WEBSKRAP_CHROMIUM_SANDBOX=0 before starting the server; the switch
@@ -193,6 +194,8 @@ async def browser_open(
         device_scale_factor: Render 1 to 4 device pixels per CSS pixel for
             sharper screenshots and live views. Off by default: pages see it
             as devicePixelRatio, which changes the fingerprint.
+        keep_data: Keep the profile (cookies, logins) when the session
+            closes. Off by default: close deletes it.
 
     These launch settings are fixed: reopening a running session with a
     different requested value is refused.
@@ -213,6 +216,7 @@ async def browser_open(
             profile_mode=parse_session_profile_mode(profile_mode),
             profile=profile,
             device_scale_factor=device_scale_factor,
+            keep_data=keep_data,
         )
         owned = _owned.get(session)
         if not payload["reused"]:
@@ -754,14 +758,15 @@ async def browser_eval(
 
 async def browser_close(
     session: str = "default",
-    delete_data: bool = False,
+    delete_data: bool | None = None,
     all_sessions: bool = False,
 ) -> dict[str, Any]:
-    """Close a browser session (its profile persists unless delete_data).
+    """Close a browser session and delete its profile unless it is kept.
 
     Args:
         session: Browser session name; ignored when all_sessions is set.
-        delete_data: Also delete the session's on-disk profile data.
+        delete_data: true deletes the profile, false keeps it. Null deletes it
+            unless the session was opened with keep_data.
         all_sessions: Close every session.
     """
     with _tool_errors():

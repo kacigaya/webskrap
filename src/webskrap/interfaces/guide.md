@@ -204,8 +204,8 @@ IP, not a retry.
 4. `browser_wait_for(text="Welcome")` -- not another snapshot.
 5. Use `browser_find(text="Next action")` for the next control. Read a snapshot
    only when you need broader context.
-6. `browser_close()` -- the profile survives, so the next open is still logged in.
-   `delete_data=true` throws the cookies and logins away.
+6. `browser_close()` -- deletes the profile. Open with `keep_data=true` to keep
+   cookies and logins for the next open; `delete_data=true` then deletes them.
 
 Headless only over MCP. Every tool acts on the session's current tab.
 `browser_tabs(action="list")` shows the tabs; `new` (with an optional `url`)

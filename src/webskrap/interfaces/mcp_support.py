@@ -52,7 +52,7 @@ def _hints(
 ) -> ToolAnnotations:
     """Describe a tool's effects so a client can decide what to confirm.
 
-    Without these, closing a session with delete_data (which throws away
+    Without these, closing a session (which can throw away
     cookies and logins) looks exactly like listing sessions. Interaction tools
     are marked destructive because a click or an Enter submits forms on a site
     WebSkrap does not own, and that is not undoable from here.

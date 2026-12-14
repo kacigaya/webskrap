@@ -79,6 +79,7 @@ SessionPage = CDPPage
 
 DEVTOOLS_PORT_FILE = "DevToolsActivePort"
 CLOSE_TIMEOUT_S = 5.0
+KEEP_DATA_MARKER = "keep-data"
 DEFAULT_NAVIGATION_TIMEOUT_MS = 30_000.0
 SANDBOX_ENV = "WEBSKRAP_CHROMIUM_SANDBOX"
 #: Where ``webskrap browser open --proxy`` reads proxy credentials. They are
@@ -461,11 +462,13 @@ async def open_session(
     profile_mode: SessionProfileMode = "native",
     profile: str | None = None,
     device_scale_factor: float | None = None,
+    keep_data: bool = False,
 ) -> dict[str, Any]:
     """Start (or reuse) a persistent browser session.
 
     The session directory is created owner-only; it accumulates cookies and
-    logged-in state that outlive the calling process.
+    logged-in state that outlive the calling process. :func:`close_session`
+    deletes it unless an open of this session passed ``keep_data``.
 
     Args:
         name: Session name; letters, digits, ``.``, ``_`` or ``-``.
@@ -495,12 +498,15 @@ async def open_session(
         device_scale_factor: Render this many device pixels per CSS pixel
             (1 to 4) for sharper screenshots and live views. Pages see it as
             ``devicePixelRatio``, which changes the fingerprint.
+        keep_data: Keep the profile when the session closes. The choice
+            stays with the profile until a close passes ``delete_data=True``.
 
     Returns:
         ``{"session", "pid", "port", "reused", "chromium_sandbox",
         "proxy_server", "proxy_auth", "webrtc_ip_handling_policy",
         "fake_media_devices", "virtual_display", "gpu", "profile_mode",
-        "profile", "device_scale_factor"}``. Every key after ``reused`` describes the running
+        "profile", "device_scale_factor", "keep_data"}``. The keys from
+        ``chromium_sandbox`` to ``device_scale_factor`` describe the running
         browser's launch settings.
 
     Raises:
@@ -544,6 +550,8 @@ async def open_session(
         # Unconditional, so a session directory created by an older version (or
         # under a loose umask) is tightened on the next open, not only on relaunch.
         directory = create_session_dir(name)
+        if keep_data:
+            (directory / KEEP_DATA_MARKER).touch()
         existing = read_state(directory)
         state = existing if session_running(directory, existing) else None
         reused = state is not None
@@ -660,6 +668,7 @@ async def open_session(
             "webrtc_ip_handling_policy": state.get("webrtc_ip_handling_policy"),
             "fake_media_devices": bool(state.get("fake_media_devices", False)),
             **{key: state.get(key, _LAUNCH_DEFAULTS[key]) for key in _LAUNCH_DEFAULTS},
+            "keep_data": (directory / KEEP_DATA_MARKER).exists(),
         }
     finally:
         await asyncio.to_thread(operation_lock.release)
@@ -758,25 +767,33 @@ def _refuse_running(name: str, what: str) -> WebSkrapError:
     return WebSkrapError(msg, code=ErrorCode.USAGE)
 
 
-def close_session(name: str, *, delete_data: bool = False) -> dict[str, Any]:
-    """Stop a session's browser; profile data persists unless ``delete_data``."""
+def close_session(name: str, *, delete_data: bool | None = None) -> dict[str, Any]:
+    """Stop a session's browser and delete its profile data unless it is kept.
+
+    ``delete_data`` None deletes the data unless the session was opened with
+    ``keep_data``; True or False overrides that choice for this close.
+    """
     operation_lock = _SessionOperationLock.acquire(name)
     try:
         directory = session_dir(name)
+        if delete_data is None:
+            delete_data = not (directory / KEEP_DATA_MARKER).exists()
         state = read_state(directory)
         if state is not None and session_running(directory, state):
             _terminate(directory, state)
         if state is not None:
             _stop_display(state)
         state_path(directory).unlink(missing_ok=True)
-        if delete_data:
+        deleted = False
+        if delete_data and directory.is_dir():
             try:
                 shutil.rmtree(directory, ignore_errors=False)
+                deleted = True
             except OSError:
                 logger.debug("could not remove session directory %s", directory)
     finally:
         operation_lock.release()
-    return {"session": name, "deleted_data": delete_data}
+    return {"session": name, "deleted_data": deleted}
 
 
 def _terminate(directory: Path, state: dict[str, Any]) -> None:
@@ -802,9 +819,10 @@ def list_session_names() -> list[str]:
 def list_sessions() -> list[dict[str, Any]]:
     """Return one entry per session.
 
-    Each is ``{"session", "running", "pid", "port", "chromium_sandbox",
-    "proxy_server", "proxy_auth"}``. The last five are None for a session
-    that is not running. ``chromium_sandbox`` and ``proxy_server`` report how the running
+    Each is ``{"session", "running", "keep_data", "pid", "port",
+    "chromium_sandbox", "proxy_server", "proxy_auth"}``. The last five are
+    None for a session that is not running. ``keep_data`` is True when close
+    keeps the profile. ``chromium_sandbox`` and ``proxy_server`` report how the running
     browser was launched, so an operator can see which sessions gave up
     renderer isolation and where each one's traffic goes.
     """
@@ -817,6 +835,7 @@ def list_sessions() -> list[dict[str, Any]]:
             {
                 "session": name,
                 "running": live is not None,
+                "keep_data": (directory / KEEP_DATA_MARKER).exists(),
                 "pid": live and live["pid"],
                 "port": live and live["port"],
                 "chromium_sandbox": live and bool(live.get("chromium_sandbox", False)),

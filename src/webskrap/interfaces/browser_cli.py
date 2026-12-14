@@ -259,9 +259,18 @@ def open_command(
             ),
         ),
     ] = None,
+    keep_data: Annotated[
+        bool,
+        typer.Option(
+            "--keep-data",
+            help="Keep the profile (cookies, logins) when the session closes.",
+        ),
+    ] = False,
     format: FormatOption = "human",
 ) -> None:
     """Start (or reuse) a persistent browser session.
+
+    Closing the session deletes its profile unless --keep-data was passed.
 
     The browser keeps Chromium's OS sandbox unless --no-sandbox is passed (or
     WEBSKRAP_CHROMIUM_SANDBOX=0 is set for hosts that cannot sandbox at all).
@@ -301,6 +310,7 @@ def open_command(
             profile_mode=mode,
             profile=profile,
             device_scale_factor=device_scale_factor,
+            keep_data=keep_data,
         ),
         output_format,
     )
@@ -342,11 +352,19 @@ def close_command(
     session: SessionOption = "default",
     all_sessions: Annotated[bool, typer.Option("--all", help="Close every session.")] = False,
     delete_data: Annotated[
-        bool, typer.Option("--delete-data", help="Also delete the session's profile data.")
-    ] = False,
+        bool | None,
+        typer.Option(
+            "--delete-data/--keep-data",
+            help=(
+                "Delete or keep the session's profile data. "
+                "Default: delete unless the session was opened with --keep-data."
+            ),
+            show_default=False,
+        ),
+    ] = None,
     format: FormatOption = "human",
 ) -> None:
-    """Close a browser session (its profile data persists unless --delete-data)."""
+    """Close a browser session and delete its profile unless it was opened with --keep-data."""
     output_format = parse_output_format(format)
     try:
         if all_sessions:
@@ -376,13 +394,21 @@ def list_command(format: FormatOption = "human") -> None:
         print_json({"sessions": sessions})
         return
     table = Table(
-        "Session", "Running", "PID", "Port", "Sandbox", "Proxy", title="WebSkrap Browser Sessions"
+        "Session",
+        "Running",
+        "Keep data",
+        "PID",
+        "Port",
+        "Sandbox",
+        "Proxy",
+        title="WebSkrap Browser Sessions",
     )
     for entry in sessions:
         sandbox = entry["chromium_sandbox"]
         table.add_row(
             str(entry["session"]),
             "yes" if entry["running"] else "no",
+            "yes" if entry["keep_data"] else "no",
             str(entry["pid"] or ""),
             str(entry["port"] or ""),
             "" if sandbox is None else ("yes" if sandbox else "no"),

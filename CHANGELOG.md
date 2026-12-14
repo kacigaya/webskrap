@@ -16,6 +16,15 @@ history, so they summarize each release rather than list every change.
   WebSkrap looks the IP up at `ipinfo.io` through the session's `http://` proxy
   before launch. It implies `profile_mode="locale"`.
 
+### Changed
+
+- Closing a browser session now deletes its profile by default. This covers
+  `webskrap browser close`, MCP `browser_close`, and the MCP server's idle and
+  shutdown close. Open a session with `--keep-data` (MCP `keep_data=true`) to
+  keep cookies and logins. `close --delete-data` deletes a kept profile, and
+  `close --keep-data` (MCP `delete_data=false`) keeps any profile for one close.
+  `browser list` and `open` report `keep_data`.
+
 ## [4.3.0] - 2026-12-14
 
 ### Added

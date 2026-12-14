@@ -444,7 +444,8 @@ def test_browser_mcp_lifecycle(monkeypatch: Any, persistent_session_env: Path) -
     finally:
         closed = asyncio.run(mcp_server.browser_close())
 
-    assert closed["closed"] == [{"session": "default", "deleted_data": False}]
+    assert closed["closed"] == [{"session": "default", "deleted_data": True}]
+    assert not (tmp_path / "default").exists()
     with pytest.raises(WebSkrapError, match="not open"):
         asyncio.run(mcp_server.browser_snapshot())
 
@@ -976,6 +977,7 @@ def test_browser_open_passes_the_webrtc_policy(monkeypatch: Any) -> None:
             "profile_mode": "native",
             "profile": None,
             "device_scale_factor": None,
+            "keep_data": False,
         }
     ]
 
