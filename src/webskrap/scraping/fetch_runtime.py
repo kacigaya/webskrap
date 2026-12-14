@@ -200,7 +200,7 @@ class FetchRuntime:
                 name=name,
                 browser=owner.browser,
                 config=config,
-                profile=profile,
+                profile=owner.profile,
                 context_id=context_id,
             )
             try:

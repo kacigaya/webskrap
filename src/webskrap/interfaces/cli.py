@@ -119,6 +119,16 @@ LaunchArgsOption = Annotated[
         help="Additional browser launch argument. Repeat for multiple args.",
     ),
 ]
+GeoipOption = Annotated[
+    bool,
+    typer.Option(
+        "--geoip",
+        help=(
+            "Match the profile's timezone and language to the exit IP, looked up at "
+            "ipinfo.io through the proxy. Implies --profile-mode locale."
+        ),
+    ),
+]
 WebrtcIpHandlingPolicyOption = Annotated[
     str | None,
     typer.Option(
@@ -328,6 +338,7 @@ def fetch_command(
     launch_args: LaunchArgsOption = None,
     no_sandbox: NoSandboxOption = False,
     webrtc_ip_handling_policy: WebrtcIpHandlingPolicyOption = None,
+    geoip: GeoipOption = False,
 ) -> None:
     """Fetch a URL in headless Chromium and report the result."""
     parsed_output_format = parse_output_format(output_format)
@@ -352,6 +363,7 @@ def fetch_command(
         fake_media_devices=fake_media_devices,
         launch_args=launch_args or [],
         webrtc_ip_handling_policy=webrtc_ip_handling_policy,
+        geoip=geoip,
     )
 
     parsed_wait_until = parse_cli_value(wait_until, parse_wait_until)
@@ -445,6 +457,7 @@ def search_command(
     launch_args: LaunchArgsOption = None,
     no_sandbox: NoSandboxOption = False,
     webrtc_ip_handling_policy: WebrtcIpHandlingPolicyOption = None,
+    geoip: GeoipOption = False,
 ) -> None:
     """Search the web through the stealth browser and list the organic hits.
 
@@ -471,6 +484,7 @@ def search_command(
         fake_media_devices=fake_media_devices,
         launch_args=launch_args or [],
         webrtc_ip_handling_policy=webrtc_ip_handling_policy,
+        geoip=geoip,
     )
 
     result = asyncio.run(
@@ -523,6 +537,7 @@ def _session_config(
     fake_media_devices: bool,
     launch_args: list[str],
     webrtc_ip_handling_policy: str | None,
+    geoip: bool = False,
     solve_cloudflare: bool = False,
     solve_datadome: bool = False,
     solve_perimeterx: bool = False,
@@ -552,6 +567,7 @@ def _session_config(
         webrtc_ip_handling_policy=parse_cli_value(
             webrtc_ip_handling_policy, parse_webrtc_ip_handling_policy
         ),
+        geoip=geoip,
     )
 
 

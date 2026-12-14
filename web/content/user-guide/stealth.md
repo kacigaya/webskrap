@@ -223,6 +223,18 @@ Pick a `timezone_id` and languages that match your exit IP. A server left on
 UTC is the most common reason a clean browser still reads as a datacenter.
 `webskrap doctor` warns when the host timezone is UTC.
 
+`geoip=True` (CLI `--geoip`) does that match for you. Before launch, WebSkrap
+sends one HTTPS request to `ipinfo.io` through the session's proxy, then sets
+the profile's `timezone_id` to the exit IP's timezone and its locale and
+languages to the country's main language, for example `pt-BR` and `pt`. The
+lookup service sees the exit IP: the proxy's, or the host's own address
+without a proxy. `geoip` implies `profile_mode="locale"`. The lookup takes an
+`http://` proxy from `proxy` or a `--proxy-server` launch argument; HTTPS and
+SOCKS proxies are refused. A failed lookup fails the launch rather than
+starting with a mismatched timezone. A rotating proxy can give the browser a
+different exit than the lookup saw. Persistent browser sessions do not take
+`geoip` yet.
+
 Set `webrtc_ip_handling_policy="disable_non_proxied_udp"` to hide local and
 direct public WebRTC ICE candidates from leak-test pages. WebSkrap applies
 Chromium's native flags (`--webrtc-ip-handling-policy` plus

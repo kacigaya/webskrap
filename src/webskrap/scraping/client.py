@@ -19,6 +19,7 @@ from uuid import uuid4
 
 from anyio import CancelScope
 
+from webskrap.browser import geoip
 from webskrap.browser.executable import find_executable
 from webskrap.browser.gpu import (
     effective_gpu,
@@ -411,6 +412,8 @@ class WebSkrapClient:
         config: SessionConfig,
         profile: BrowserProfile,
     ) -> WebSkrapSession:
+        if config.geoip:
+            profile = await asyncio.to_thread(geoip.localize, profile, config)
         try:
             gpu = effective_gpu(config.gpu, virtual_display=config.uses_virtual_display())
             args = config.model_copy(update={"gpu": gpu}).browser_args(profile)
