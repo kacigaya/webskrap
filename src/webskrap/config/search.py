@@ -9,10 +9,11 @@ class SearchEngine(StrEnum):
     """Which search engine's results page a search loads.
 
     ``BING`` is the default because DuckDuckGo frequently serves bot challenges.
-    ``DDG`` selects DuckDuckGo's no-JavaScript HTML endpoint. Google is absent
-    on purpose: from a fresh headless session it serves a consent wall or a CAPTCHA, and its
-    markup changes too often to keep an extractor honest.
+    ``DDG`` selects DuckDuckGo's no-JavaScript HTML endpoint. ``GOOGLE`` loads
+    Google's results page; a headless session usually gets its reCAPTCHA, so
+    use it with ``virtual_display`` or a headed browser.
     """
 
     DDG = "ddg"
     BING = "bing"
+    GOOGLE = "google"

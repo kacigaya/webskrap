@@ -157,8 +157,8 @@ does not insert implied elements such as `tbody`.
 `client.search(query, engine=..., max_results=...)` and
 `session.search(...)` load the engine's results page through the same fetch
 path, so `SessionConfig` proxy, consent, and profile settings apply. Engines
-are `SearchEngine.BING` (default) and `SearchEngine.DDG`; Google is not
-offered.
+are `SearchEngine.BING` (default), `SearchEngine.DDG` and
+`SearchEngine.GOOGLE`. Google needs `virtual_display=True` or a headed browser.
 
 ```python
 from webskrap import SearchEngine, WebSkrapClient

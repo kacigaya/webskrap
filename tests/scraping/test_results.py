@@ -93,7 +93,7 @@ def test_search_result_rejects_an_unknown_engine() -> None:
     with pytest.raises(ValidationError):
         SearchResult(
             query="q",
-            engine="google",  # type: ignore[arg-type]
+            engine="yahoo",  # type: ignore[arg-type]
             url="https://example.test",
             final_url="https://example.test",
             status=200,

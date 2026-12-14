@@ -252,10 +252,10 @@ def test_search_rejects_an_unknown_engine(monkeypatch: Any) -> None:
     _fake_client(monkeypatch)
 
     with pytest.raises(WebSkrapError) as excinfo:
-        asyncio.run(mcp_server.search("example domain", engine="google"))
+        asyncio.run(mcp_server.search("example domain", engine="yahoo"))
 
     assert excinfo.value.code is ErrorCode.USAGE
-    assert "engine must be one of: ddg, bing" in str(excinfo.value)
+    assert "engine must be one of: ddg, bing, google" in str(excinfo.value)
     assert _FakeClient.calls == []
 
 
@@ -581,7 +581,7 @@ def test_server_instructions_carry_the_tool_choice_rules() -> None:
     # otherwise discovers by wasting a call.
     assert "Prefer it over fetch" in instructions
     assert "search: find URLs" in instructions
-    assert "No Google" in instructions
+    assert 'engine="ddg" or "google"' in instructions
     assert "browser_tabs" in instructions
     assert "next_text_offset" in instructions
 

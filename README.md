@@ -63,8 +63,8 @@ asyncio.run(main())
 cookies and storage, and the first page error stops the batch. For large inputs
 or state across batches, use a [named session](https://kacigaya.github.io/webskrap/docs/user-guide/sessions/).
 
-Search uses Bing by default, or DuckDuckGo with `engine="ddg"`. Google is not
-offered.
+Search uses Bing by default, DuckDuckGo with `engine="ddg"`, or Google with
+`engine="google"`. Google needs a virtual display or a headed browser.
 
 ```bash
 webskrap fetch https://example.com --format json

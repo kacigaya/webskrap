@@ -97,8 +97,9 @@ class SearchHit(BaseModel):
     """One organic result: where it points, what it is called, and its blurb.
 
     ``url`` is the destination itself, with the engine's click-tracking
-    redirect already unwrapped. ``snippet`` is empty when the engine showed
-    none.
+    redirect already unwrapped. Google throttles that, so some Google hits
+    keep a ``google.com/goto`` link. ``snippet`` is empty when the engine
+    showed none.
     """
 
     title: str

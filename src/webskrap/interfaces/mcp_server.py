@@ -78,7 +78,7 @@ INSTRUCTIONS = """WebSkrap drives real Chromium over its own CDP client (no Play
 
 Choose a tool
 - One known page: stealth_fetch. Prefer it over fetch; fetch has fewer controls.
-- search: find URLs (Bing default, engine="ddg" for DuckDuckGo). No Google.
+- search: find URLs (Bing default, engine="ddg" or "google").
   Then stealth_fetch selected hits. On blocked, switch engine or exit IP.
 - Stateful flows: browser_open, browser_snapshot / browser_interact /
   browser_wait_for, then browser_close. Do not re-fetch to drive a flow.
@@ -511,14 +511,16 @@ async def search(
     Loads the engine's own results page in Chromium, so the same
     channel, profile and persistent-profile controls as stealth_fetch apply.
     Returns destinations with the engine's click-tracking unwrapped; follow up
-    with stealth_fetch on the ones worth reading. Google is not offered. A
+    with stealth_fetch on the ones worth reading. Google needs
+    virtual_display=True or headless=False, and after an 8 s budget some
+    Google hits stay google.com/goto links. A
     `blocked` error means the engine served a bot challenge instead of
     results: try the other engine, a persistent user_data_dir, or another
     exit IP rather than retrying unchanged.
 
     Args:
         query: Words to search for.
-        engine: bing (default) or ddg (DuckDuckGo).
+        engine: bing (default), ddg (DuckDuckGo) or google.
         max_results: How many hits to return; hits_total counts them all.
         profile: Bundled profile; profile_mode decides how much pages see.
         channel: Browser channel, e.g. chrome. If chrome cannot launch (Linux

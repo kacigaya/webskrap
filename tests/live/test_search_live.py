@@ -18,7 +18,7 @@ import os
 
 import pytest
 
-from webskrap import SearchEngine, SessionConfig, WebSkrapClient, WebSkrapError
+from webskrap import SearchEngine, SessionConfig, WebSkrapClient, WebSkrapError, display
 from webskrap.errors import ErrorCode
 
 pytestmark = [pytest.mark.browser, pytest.mark.live]
@@ -40,10 +40,16 @@ def _require_live() -> None:
 @pytest.mark.asyncio
 @pytest.mark.parametrize("engine", list(SearchEngine))
 async def test_engine_markup_still_parses(engine: SearchEngine) -> None:
+    config = LIVE_CONFIG
+    if engine is SearchEngine.GOOGLE:
+        # Google answers headless Chromium with its reCAPTCHA.
+        if not display.available():
+            pytest.skip("Google needs a virtual display")
+        config = LIVE_CONFIG.model_copy(update={"virtual_display": True})
     try:
         async with WebSkrapClient() as client:
             result = await client.search(
-                "example domain", engine=engine, max_results=5, config=LIVE_CONFIG
+                "example domain", engine=engine, max_results=5, config=config
             )
     except WebSkrapError as exc:
         if exc.code is ErrorCode.BLOCKED:

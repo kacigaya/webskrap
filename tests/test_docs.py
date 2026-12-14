@@ -65,7 +65,7 @@ def test_skill_routes_dynamic_contracts_to_their_sources() -> None:
 
 def test_skill_states_how_search_works_and_what_it_excludes() -> None:
     assert "calls no search API" in SKILL
-    assert "does not offer Google" in SKILL
+    assert "Bing,\nDuckDuckGo or Google" in SKILL
     assert "`src/webskrap/scraping/search.py`" in SKILL
 
 

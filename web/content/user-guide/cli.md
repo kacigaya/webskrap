@@ -78,10 +78,13 @@ webskrap search "example domain"
 webskrap search "example domain" --engine bing --max-results 5 --format json
 ```
 
-`search` loads Bing's results page (`--engine bing`, the default) or
-DuckDuckGo's HTML page (`--engine ddg`) in the same stealth browser. It prints
+`search` loads Bing's results page (`--engine bing`, the default),
+DuckDuckGo's HTML page (`--engine ddg`) or Google's (`--engine google`) in the
+same stealth browser. It prints
 each hit's title, URL and snippet. WebSkrap unwraps the engine's click-tracking
-redirect, so the URL is the destination. Google is not offered. JSON output
+redirect, so the URL is the destination. Google needs `--virtual-display`.
+Google throttles its result links, so after an 8-second budget some Google hits stay `google.com/goto` links.
+JSON output
 carries `query`, `engine`, `hits`, `hits_total` and `hits_truncated`.
 
 A `blocked` failure (exit 11) means the engine served a bot challenge instead of

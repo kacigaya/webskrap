@@ -28,7 +28,7 @@ The top-level `webskrap` package re-exports the public API.
 | `SessionConfig` | Per-session or per-call settings: channel, headless, `profile_mode`, timeouts, `user_data_dir`, `storage_state`, `resource_policy`, `decline_cookies`, `decline_cookies_timeout_ms`, `solve_cloudflare`, `solve_datadome`, `solve_perimeterx`, `solve_recaptcha`, proxy, and stealth options. |
 | `ProxyConfig` | Proxy `server` with optional `username` and `password`. |
 | `ResourcePolicy` | Request-blocking preset: `AUTO` (default), `ALL`, `LITE`, or `DOCUMENTS`. |
-| `SearchEngine` | Results page a search loads: `BING` (default) or `DDG` (DuckDuckGo HTML). Google is not offered. |
+| `SearchEngine` | Results page a search loads: `BING` (default), `DDG` (DuckDuckGo HTML) or `GOOGLE`. |
 | `WebRtcIPHandlingPolicy` | Allowed WebRTC ICE policy values: `default`, `default_public_and_private_interfaces`, `default_public_interface_only`, `disable_non_proxied_udp`. |
 
 ## Internal modules
