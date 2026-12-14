@@ -174,10 +174,6 @@ def base_args(user_data_dir: Path) -> list[str]:
     return [
         f"--user-data-dir={user_data_dir}",
         "--no-first-run",
-        "--enable-logging",
-        "--v=1",
-        f"--log-file={Path.cwd() / 'browser.txt'}",
-        f"--log-net-log={Path.cwd() / 'net.json'}",
         "--no-default-browser-check",
         # Chrome for Testing is unsigned on macOS, so every launch asks the
         # user for the "Chromium Safe Storage" keychain item. The mock keychain

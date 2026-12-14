@@ -96,7 +96,6 @@ class CDPConnection:
         future: asyncio.Future[dict[str, Any]] = asyncio.get_running_loop().create_future()
         self._pending[message_id] = future
         try:
-            print(round(time.monotonic(),3), ">", message_id, method, session_id)
             self._transport.write_message(json.dumps(message).encode())
             timeout_s = self.default_timeout_s if timeout_s is None else timeout_s
             return await asyncio.wait_for(future, timeout_s)
@@ -151,7 +150,6 @@ class CDPConnection:
             self._fail_pending(error)
 
     def _dispatch(self, message: dict[str, Any]) -> None:
-        print(round(time.monotonic(),3), "<", message.get("id"), message.get("method"), message.get("sessionId"), str(message.get("params", message.get("result")))[:230])
         message_id = message.get("id")
         if message_id is not None:
             future = self._pending.get(message_id)
