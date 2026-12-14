@@ -280,6 +280,7 @@ def test_list_sessions_reports_sandbox_state(
         {
             "session": "default",
             "running": False,
+            "keep_data": False,
             "pid": None,
             "port": None,
             "chromium_sandbox": None,
@@ -735,6 +736,28 @@ def _stub_session_launch(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> lis
         browser_session, "session_running", lambda _directory, state: state is not None
     )
     return launches
+
+
+def test_close_deletes_the_profile_unless_the_session_keeps_it(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    _stub_session_launch(monkeypatch, tmp_path)
+    monkeypatch.setattr(browser_session, "_terminate", lambda *_args: None)
+    root = tmp_path / "browser"
+
+    assert asyncio.run(browser_session.open_session("temp"))["keep_data"] is False
+    assert browser_session.close_session("temp") == {"session": "temp", "deleted_data": True}
+    assert not (root / "temp").exists()
+
+    asyncio.run(browser_session.open_session("once"))
+    assert browser_session.close_session("once", delete_data=False)["deleted_data"] is False
+    assert (root / "once").is_dir()
+
+    assert asyncio.run(browser_session.open_session("kept", keep_data=True))["keep_data"] is True
+    assert browser_session.close_session("kept")["deleted_data"] is False
+    assert asyncio.run(browser_session.open_session("kept"))["keep_data"] is True
+    assert browser_session.close_session("kept", delete_data=True)["deleted_data"] is True
+    assert not (root / "kept").exists()
 
 
 def test_open_keeps_the_event_loop_running_during_launch(

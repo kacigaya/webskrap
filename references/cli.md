@@ -110,7 +110,8 @@ like `f12345e15`. CSS selectors match in the main frame only.
 
 Sessions default to the name `default`. Profiles live below
 `~/.webskrap/browser/<name>/`, unless `WEBSKRAP_BROWSER_DIR` changes the root.
-They contain cookies and logins and must remain mode `0700`.
+They contain cookies and logins and must remain mode `0700`. `close` deletes a
+profile unless the session was opened with `--keep-data`.
 
 Keep Chromium's OS sandbox enabled. The explicit opt-outs are
 `webskrap browser open --no-sandbox` for one session,

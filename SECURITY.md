@@ -94,8 +94,9 @@ visible.
 `~/.webskrap/browser/<session>/` holds a full browser profile: cookies, local
 storage, and any logged-in session you established. WebSkrap creates these
 directories `0700` on POSIX, but that only keeps out other local accounts. The
-data is not encrypted at rest, it survives process exit, and
-`webskrap browser close --delete-data` is what removes it.
+data is not encrypted at rest and survives process exit. `webskrap browser
+close` and MCP `browser_close` delete it, unless the session was opened with
+`--keep-data` (MCP `keep_data`). `close --delete-data` deletes a kept profile.
 
 Session directories cannot be symlinks. WebSkrap rejects a session whose name
 already points to one, without changing or deleting the link's target. This is

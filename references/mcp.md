@@ -83,6 +83,9 @@ defaults to `~/.webskrap/profiles` and can be moved with
 `WEBSKRAP_MCP_PROFILE_DIR`. Tool input must not select an absolute path or
 escape that root.
 
+`browser_close` deletes the session profile, unless `browser_open` set
+`keep_data=true`. With `delete_data=true`, it also deletes a kept profile.
+
 `browser_screenshot` writes below `./webskrap-output`, unless
 `WEBSKRAP_OUTPUT_DIR` changes the root. Reject absolute paths, traversal, and
 symlinks that leave it.
