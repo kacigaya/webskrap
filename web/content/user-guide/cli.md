@@ -225,6 +225,10 @@ webskrap fetch https://amiunique.org/fr/fingerprint \
   --webrtc-ip-handling-policy disable_non_proxied_udp
 ```
 
+Add `--geoip` to `fetch` or `search` to take the timezone and language from the
+exit IP instead of the profile. It sends one request to `ipinfo.io` through the
+proxy before launch and implies `--profile-mode locale`.
+
 Pass more browser flags with repeated `--launch-arg=...` options. Use the
 equals form when the flag itself starts with `--`.
 

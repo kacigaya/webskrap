@@ -215,6 +215,7 @@ def _stealth_config(
     webrtc_ip_handling_policy: str | None,
     decline_cookies: bool,
     resource_policy: str = "auto",
+    geoip: bool = False,
     solve_cloudflare: bool = False,
     solve_datadome: bool = False,
     solve_perimeterx: bool = False,
@@ -236,6 +237,7 @@ def _stealth_config(
         webrtc_ip_handling_policy=parse_webrtc_ip_handling_policy(webrtc_ip_handling_policy),
         decline_cookies=decline_cookies,
         resource_policy=parse_resource_policy(resource_policy),
+        geoip=geoip,
         solve_cloudflare=solve_cloudflare,
         solve_datadome=solve_datadome,
         solve_perimeterx=solve_perimeterx,
@@ -368,6 +370,7 @@ async def stealth_fetch(
     solve_datadome: bool = False,
     solve_perimeterx: bool = False,
     solve_recaptcha: bool = False,
+    geoip: bool = False,
     session: str | None = None,
     ctx: Context | None = None,
 ) -> dict[str, Any]:
@@ -429,6 +432,8 @@ async def stealth_fetch(
         solve_recaptcha: Click a reCAPTCHA v2 or hCaptcha checkbox on a 403,
             429 or 503 page and wait up to 60 s beyond timeout_ms for the real
             page. Use responsibly.
+        geoip: Match the profile's timezone and language to the exit IP,
+            looked up at ipinfo.io before launch. Implies profile_mode=locale.
         session: Opt-in warm fetch session. Shares cookies/storage across calls;
             keep profile/config identical and close with fetch_session_close.
         ctx: Server-injected request context.
@@ -453,6 +458,7 @@ async def stealth_fetch(
             solve_datadome=solve_datadome,
             solve_perimeterx=solve_perimeterx,
             solve_recaptcha=solve_recaptcha,
+            geoip=geoip,
         )
         result = await _run_fetch(
             url,
@@ -505,6 +511,7 @@ async def search(
     webrtc_ip_handling_policy: str | None = None,
     timeout_ms: float = 90_000,
     decline_cookies: bool = True,
+    geoip: bool = False,
 ) -> dict[str, Any]:
     """Search the web and return the organic hits as title, url and snippet.
 
@@ -547,6 +554,8 @@ async def search(
         timeout_ms: Navigation timeout in milliseconds.
         decline_cookies: Click a cookie consent notice's reject button on the
             results page before reading it.
+        geoip: Match the profile's timezone and language to the exit IP,
+            looked up at ipinfo.io before launch. Implies profile_mode=locale.
     """
     with _tool_errors():
         config = _stealth_config(
@@ -562,6 +571,7 @@ async def search(
             fake_media_devices=fake_media_devices,
             webrtc_ip_handling_policy=webrtc_ip_handling_policy,
             decline_cookies=decline_cookies,
+            geoip=geoip,
         )
         selected_engine = parse_engine(engine)
         selected_profile = get_profile(profile)

@@ -694,6 +694,24 @@ async def test_virtual_display_keeps_the_native_profile_environment(
     assert env["LANG"] == "en_US.UTF-8"
 
 
+async def test_geoip_launches_with_the_exit_location(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("sys.platform", "linux")
+    monkeypatch.setattr(
+        "webskrap.browser.geoip.fetch_location",
+        lambda _proxy: {"timezone": "Asia/Tokyo", "country": "JP"},
+    )
+    launcher = _Launcher()
+    client, _displays, _sizes = _launch_client(monkeypatch, launcher)
+
+    session = await client._create_session("geo", SessionConfig(geoip=True), get_profile(None))
+    await session.close()
+
+    env = launcher.options["env"]
+    assert env["TZ"] == "Asia/Tokyo"
+    assert env["LANG"] == "ja_JP.UTF-8"
+    assert session.profile.navigator_languages == ["ja-JP", "ja"]
+
+
 async def test_unknown_profile_timezone_is_a_usage_error(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr("sys.platform", "linux")
     launcher = _Launcher()

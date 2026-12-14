@@ -203,6 +203,15 @@ class SessionConfig(BaseModel):
     # profile's user agent, as WebSkrap 2.x did with the Playwright driver;
     # every override is a surface a page can cross-check.
     profile_mode: ProfileMode = "native"
+    geoip: bool = Field(
+        default=False,
+        description=(
+            "Before launch, look up the exit IP's location through the proxy and give "
+            "the profile its timezone and main language. Sends one HTTPS request per "
+            "launch to ipinfo.io, which sees the exit IP. Raises profile_mode 'native' "
+            "to 'locale'."
+        ),
+    )
     # Click the reject control of a cookie consent notice after navigation, so
     # scraped text is not buried under a banner and no optional cookies are
     # accepted. Only applies to pages fetched through WebSkrapSession.fetch;
@@ -233,6 +242,13 @@ class SessionConfig(BaseModel):
                     msg = f"SessionConfig.{name} was removed in WebSkrap 3.0: {replacement}"
                     raise ValueError(msg)
         return data
+
+    @model_validator(mode="after")
+    def apply_geoip_profile(self) -> SessionConfig:
+        """Raise ``profile_mode`` to ``"locale"`` for ``geoip``, which needs a profile."""
+        if self.geoip and self.profile_mode == "native":
+            self.profile_mode = "locale"
+        return self
 
     @field_validator("launch_args")
     @classmethod

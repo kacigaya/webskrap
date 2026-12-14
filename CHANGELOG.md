@@ -9,6 +9,13 @@ history, so they summarize each release rather than list every change.
 
 ## [Unreleased]
 
+### Added
+
+- `SessionConfig.geoip` (CLI `fetch`/`search --geoip`, MCP `stealth_fetch` and
+  `search` `geoip`) sets the profile's timezone and language from the exit IP.
+  WebSkrap looks the IP up at `ipinfo.io` through the session's `http://` proxy
+  before launch. It implies `profile_mode="locale"`.
+
 ## [4.3.0] - 2026-12-14
 
 ### Added

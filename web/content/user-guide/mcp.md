@@ -141,9 +141,14 @@ arguments, `resource_policy` (default `all`) and `wait_until` (default
   "mask_headless_user_agent": false,
   "virtual_display": false,
   "gpu": "auto",
-  "webrtc_ip_handling_policy": null
+  "webrtc_ip_handling_policy": null,
+  "geoip": false
 }
 ```
+
+`geoip: true` on `stealth_fetch` or `search` sets the profile's timezone and
+language from the exit IP, looked up at `ipinfo.io` before launch. See the
+[stealth guide](stealth.md).
 
 Both fetch tools and `search` return a `blocked` tool error for known challenge
 pages (DataDome, Cloudflare, Akamai, Fastly, AWS WAF) and provider block pages
