@@ -17,7 +17,7 @@ jobs:
       fail-fast: false
       matrix:
         os: [windows-latest]
-        batch: [1, 2, 3, 4]
+        batch: [1, 2, 3]
     steps:
       - uses: actions/checkout@v7
       - uses: astral-sh/setup-uv@v10.4.2
@@ -29,4 +29,10 @@ jobs:
         run: uv run webskrap install
       - name: Repeat
         run: |
-          uv run --extra dev --with pytest-repeat pytest -v --count=25 --repeat-scope=session --tb=short tests/driver/test_cdp_session.py tests/driver/test_cdp_child_targets.py -k "navigation_reports_and_reads or full_profile_reaches_cross_site_frames_and_workers"
+          uv run --extra dev --with pytest-repeat pytest -v --count=6 --durations=0 --repeat-scope=session --tb=short tests/driver/test_cdp_session.py tests/driver/test_cdp_child_targets.py -k "navigation_reports_and_reads or full_profile_reaches_cross_site_frames_and_workers"
+      - if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: slow-${{ matrix.batch }}
+          path: slow
+          retention-days: 1

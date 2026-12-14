@@ -154,3 +154,17 @@ def browser_modes() -> list[Any]:
             marks=pytest.mark.skipif(not has_desktop, reason="headed needs a desktop"),
         ),
     ]
+
+
+@pytest.fixture(autouse=True)
+def diagnose():
+    import time
+    start=time.monotonic()
+    yield
+    elapsed=time.monotonic()-start
+    print("seconds",elapsed)
+    if elapsed>10:
+        for name in ("net.json","browser.txt"):
+            if Path(name).exists():
+                Path("slow").mkdir(exist_ok=True)
+                shutil.copyfile(name,f"slow/{start}-{name}")
