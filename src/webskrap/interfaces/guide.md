@@ -186,9 +186,11 @@ policies intentionally block resources that its widget can need.
 Some sites refuse a datacenter exit IP whatever the browser does. There, only a
 residential or mobile exit IP helps.
 
-`search` loads Bing's results page (`engine="bing"`, the default) or
-DuckDuckGo's HTML page (`engine="ddg"`) in the same stealth browser and
-returns the organic hits with their click-tracking unwrapped. Google is not offered. Some exit
+`search` loads Bing's results page (`engine="bing"`, the default),
+DuckDuckGo's HTML page (`engine="ddg"`) or Google's (`engine="google"`) in the
+same stealth browser and returns the organic hits with their click-tracking
+unwrapped. Google answers a headless browser with its reCAPTCHA, so use it with
+`virtual_display=True` or `headless=False`. Google throttles its result links, so after an 8-second budget some Google hits stay `google.com/goto` links. Some exit
 addresses get a bot challenge from DuckDuckGo; that is the `blocked` error, and
 the answer is the other engine, a persistent `user_data_dir`, or another exit
 IP, not a retry.
@@ -297,7 +299,7 @@ or a live desktop stream. Headless rendering needs no Xvfb.
 | `browser_launch` | Run `webskrap install`. Fetch and search already fall back from `chrome` to Edge and bundled Chromium. |
 | `sandbox` | Check user namespaces and AppArmor for the browser executable; restore sandbox support. |
 | `path_rejected` | Paths are relative to a confined root. |
-| `blocked` | A challenge or block page loaded. Follow the hint: `virtual_display=True`, another exit IP, or a persistent `user_data_dir`. For Cloudflare's checkbox, `solve_cloudflare=True`; for DataDome's slider, `solve_datadome=True`; for HUMAN's Press & Hold, `solve_perimeterx=True`; for a reCAPTCHA or hCaptcha checkbox, `solve_recaptcha=True`. |
+| `blocked` | A challenge or block page loaded. Follow the hint: `virtual_display=True`, another exit IP, or a persistent `user_data_dir`. For Cloudflare's checkbox, `solve_cloudflare=True`; for DataDome's slider, `solve_datadome=True`; for HUMAN's Press & Hold, `solve_perimeterx=True`; for a reCAPTCHA or hCaptcha checkbox, `solve_recaptcha=True`. If the hint says the flag was on and did not clear it, do not retry with it. |
 | `usage` | Re-read the argument's documented values. |
 
 ## Limits

@@ -54,7 +54,9 @@ the localized title of a block page as a signal.
 The `blocked` hint depends on the kind of page. For a block, change the exit IP
 or try `virtual_display=True`. For a challenge, try `virtual_display=True`,
 headed mode, or a persistent `user_data_dir`. Where a virtual display can start,
-the hint names `virtual_display=True` first. Errors carry no page text, IP
+the hint names `virtual_display=True` first. If a `solve_*` flag was on and
+the challenge stayed, the hint says so instead of suggesting the flag again.
+Errors carry no page text, IP
 addresses, Ray IDs or reference IDs. Detection cannot find every challenge or
 promise that later interactions succeed. Stop automatic retries on `blocked`.
 

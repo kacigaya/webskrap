@@ -45,18 +45,16 @@ async def goto(
     timeout_s = page.default_timeout_s
     deadline = time.monotonic() + timeout_s
     documents = challenges.record_documents(page)
+    solving = {
+        "solve_cloudflare": solve_cloudflare,
+        "solve_datadome": solve_datadome,
+        "solve_perimeterx": solve_perimeterx,
+        "solve_recaptcha": solve_recaptcha,
+    }
     try:
         response = await page.goto(url, wait_until=wait_until, timeout_s=timeout_s)
         response = await challenges.settle(
-            page,
-            documents,
-            response,
-            wait_until=wait_until,
-            deadline=deadline,
-            solve_cloudflare=solve_cloudflare,
-            solve_datadome=solve_datadome,
-            solve_perimeterx=solve_perimeterx,
-            solve_recaptcha=solve_recaptcha,
+            page, documents, response, wait_until=wait_until, deadline=deadline, **solving
         )
     finally:
         documents.stop()
@@ -69,4 +67,8 @@ async def goto(
         result["cookie_notice_declined"] = (
             None if found else await consent.decline_cookies(page, timeout_ms=DECLINE_TIMEOUT_MS)
         )
-    return {**result, **await page_state(page), "blocked": found.payload() if found else None}
+    return {
+        **result,
+        **await page_state(page),
+        "blocked": found.payload(solving) if found else None,
+    }

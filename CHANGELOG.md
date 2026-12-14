@@ -9,6 +9,25 @@ history, so they summarize each release rather than list every change.
 
 ## [Unreleased]
 
+### Added
+
+- `search` accepts `engine="google"` (CLI `--engine google`,
+  `SearchEngine.GOOGLE`). Google serves its reCAPTCHA to headless Chromium, so
+  use it with a virtual display or a headed browser. WebSkrap resolves Google's
+  `/goto` result links in the browser. Google throttles them, so after an
+  8-second budget some hits stay `google.com/goto` links.
+
+### Changed
+
+- A `blocked` hint no longer suggests a `solve_*` flag that was already on
+  for that call. It says the flag was on and did not clear the challenge.
+
+### Fixed
+
+- `solve_recaptcha` and `browser_solve_captcha` now find a reCAPTCHA or
+  hCaptcha checkbox in a same-site frame, such as the one on Google's own
+  block page. Before, they reported `not_found` and never clicked it.
+
 ## [4.2.0] - 2026-12-06
 
 ### Added

@@ -54,15 +54,16 @@ def test_parse_resource_policy_rejects_other_values(value: str) -> None:
     [
         pytest.param("ddg", SearchEngine.DDG, id="ddg"),
         pytest.param("bing", SearchEngine.BING, id="bing"),
+        pytest.param("google", SearchEngine.GOOGLE, id="google"),
     ],
 )
 def test_parse_engine(value: str, expected: SearchEngine) -> None:
     assert parse_engine(value) is expected
 
 
-@pytest.mark.parametrize("value", ["google", "", "DDG", "duckduckgo"])
+@pytest.mark.parametrize("value", ["yahoo", "", "DDG", "duckduckgo"])
 def test_parse_engine_rejects_other_values(value: str) -> None:
-    with pytest.raises(ValueError, match="engine must be one of: ddg, bing"):
+    with pytest.raises(ValueError, match="engine must be one of: ddg, bing, google"):
         parse_engine(value)
 
 

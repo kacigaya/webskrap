@@ -46,6 +46,13 @@ INTERSTITIAL_TIMEOUT_S = 15.0
 RELOAD_GRACE_S = 10.0
 _POLL_S = 0.25
 _PROVIDERS = ("DataDome", "Cloudflare", "Akamai", "Fastly", "PerimeterX", "reCAPTCHA", "hCaptcha")
+_SOLVERS = {
+    "Cloudflare": ("solve_cloudflare", "clicks its Turnstile checkbox"),
+    "DataDome": ("solve_datadome", "drags its slider"),
+    "PerimeterX": ("solve_perimeterx", "holds its Press & Hold button"),
+    "reCAPTCHA": ("solve_recaptcha", "clicks its checkbox"),
+    "hCaptcha": ("solve_recaptcha", "clicks its checkbox"),
+}
 
 
 class ScriptRunner(Protocol):
@@ -72,8 +79,14 @@ class Detection:
             return f"{self.provider} blocked this client instead of serving the requested page"
         return f"{self.provider} served a bot challenge instead of the requested page"
 
-    def hint(self, *, browser_session: bool = False) -> str:
-        """Return the recovery hint; ``browser_session`` targets the browser tools."""
+    def hint(
+        self, *, browser_session: bool = False, solving: Mapping[str, bool] | None = None
+    ) -> str:
+        """Return the recovery hint; ``browser_session`` targets the browser tools.
+
+        ``solving`` holds the ``solve_*`` flags of the attempt: a flag already on
+        is reported as tried instead of suggested again.
+        """
         if browser_session:
             if self.kind == "block":
                 return "Reopen the session through another exit IP (webskrap browser open --proxy)."
@@ -83,28 +96,27 @@ class Detection:
             )
         else:
             hint = blocked_hint(self.kind)
-        if (self.provider, self.kind) == ("Cloudflare", "challenge"):
-            hint += " solve_cloudflare=True clicks its Turnstile checkbox."
-        if (self.provider, self.kind) == ("DataDome", "challenge"):
-            hint += " solve_datadome=True drags its slider."
-        if (self.provider, self.kind) == ("PerimeterX", "challenge"):
-            hint += " solve_perimeterx=True holds its Press & Hold button."
-        if (self.provider, self.kind) in (("reCAPTCHA", "challenge"), ("hCaptcha", "challenge")):
-            hint += " solve_recaptcha=True clicks its checkbox."
+        solver = _SOLVERS.get(self.provider) if self.kind == "challenge" else None
+        if solver is not None:
+            flag, action = solver
+            if (solving or {}).get(flag):
+                hint += f" {flag}=True was on and did not clear it."
+            else:
+                hint += f" {flag}=True {action}."
         return hint
 
-    def payload(self) -> dict[str, str]:
+    def payload(self, solving: Mapping[str, bool] | None = None) -> dict[str, str]:
         """Return the machine-readable form the browser tools report."""
         return {
             "code": str(ErrorCode.BLOCKED),
             "provider": self.provider,
             "kind": self.kind,
-            "hint": self.hint(browser_session=True),
+            "hint": self.hint(browser_session=True, solving=solving),
         }
 
-    def error(self) -> WebSkrapError:
+    def error(self, solving: Mapping[str, bool] | None = None) -> WebSkrapError:
         """Return the ``blocked`` error for this detection."""
-        return WebSkrapError(self.message, code=ErrorCode.BLOCKED, hint=self.hint())
+        return WebSkrapError(self.message, code=ErrorCode.BLOCKED, hint=self.hint(solving=solving))
 
 
 def blocked_hint(kind: BlockKind) -> str:
@@ -305,16 +317,18 @@ async def raise_for_challenge(
     status: int | None = None,
     *,
     deadline: float | None = None,
+    solving: Mapping[str, bool] | None = None,
 ) -> None:
     """Raise ``blocked`` for a recognized challenge or block page.
 
     Ordinary error pages and embedded verification widgets are left alone.
     The exception contains no page-controlled text, IPs, Ray IDs, reference
-    IDs or session tokens; its hint depends on the kind.
+    IDs or session tokens; its hint depends on the kind and on ``solving``,
+    the attempt's ``solve_*`` flags.
     """
     found = await detect(page, headers, status, deadline=deadline)
     if found is not None:
-        raise found.error()
+        raise found.error(solving)
 
 
 def response_headers(response: Mapping[str, Any]) -> dict[str, str]:

@@ -88,6 +88,40 @@ async def test_locate_reads_the_checkbox_and_an_on_screen_challenge(monkeypatch)
     assert (await locate(page)).challenged is True
 
 
+async def test_locate_reads_an_in_process_frame_without_shifting_it(monkeypatch) -> None:
+    page = MagicMock(spec=CDPPage)
+    page.session_id = "S0"
+    sends: list[str] = []
+
+    async def send(method: str, params: dict[str, Any]) -> dict[str, Any]:
+        sends.append(method)
+        if method == "DOM.getDocument":
+            iframe = {"backendNodeId": 41, "contentDocument": {"nodeId": 9}}
+            host = {"nodeId": 2, "shadowRoots": [{"nodeId": 3, "children": [iframe]}]}
+            return {"root": {"nodeId": 1, "children": [host]}}
+        if method == "DOM.describeNode":
+            return {"node": {"attributes": ["src", url]}}
+        if method == "DOM.querySelector":
+            assert params["nodeId"] == 9
+        return await _checkbox_send(checked=False)(method, params)
+
+    url = "https://www.google.com/recaptcha/enterprise/anchor?k=x"
+    page.send = AsyncMock(side_effect=send)
+    anchor = Frame(page, page, url, 8.0, 8.0, ("S0", 41))
+    monkeypatch.setattr(recaptcha.cdp_dom, "frames", AsyncMock(return_value=[anchor]))
+    found = {"x": 13.0, "y": 23.0, "width": 28.0, "height": 28.0}
+    assert await locate(page) == Widget("reCAPTCHA", found, False, False)
+    bframe = Frame(page, page, url.replace("anchor", "bframe"), 8.0, 120.0, ("S0", 42))
+    monkeypatch.setattr(recaptcha.cdp_dom, "frames", AsyncMock(return_value=[anchor, bframe]))
+    assert (await locate(page)).challenged is True
+    nested_page = MagicMock(spec=CDPPage)
+    nested_page.session_id = "S1"
+    nested_page.send = AsyncMock(side_effect=AssertionError("measured a nested frame"))
+    nested = Frame(nested_page, page, url, 8.0, 8.0, ("S1", 41))
+    monkeypatch.setattr(recaptcha.cdp_dom, "frames", AsyncMock(return_value=[nested]))
+    assert await locate(page) == Widget("reCAPTCHA", None, False, False)
+
+
 async def test_locate_tells_hcaptcha_frames_apart_by_the_iframe_src(monkeypatch) -> None:
     page = MagicMock(spec=CDPPage)
     page.session_id = "S0"
@@ -256,8 +290,11 @@ async def test_settle_leaves_the_checkbox_alone_without_the_flag(gesture, flags)
 
 @pytest.mark.parametrize("provider", ["reCAPTCHA", "hCaptcha"])
 def test_checkbox_challenge_hints_name_the_flag(provider: str) -> None:
-    hint = challenges.Detection(provider, "challenge").hint()
-    assert hint.endswith("solve_recaptcha=True clicks its checkbox.")
+    detection = challenges.Detection(provider, "challenge")
+    assert detection.hint().endswith("solve_recaptcha=True clicks its checkbox.")
+    tried = detection.hint(solving={"solve_recaptcha": True, "solve_datadome": False})
+    assert tried.endswith("solve_recaptcha=True was on and did not clear it.")
+    assert detection.payload({"solve_recaptcha": True})["hint"].endswith("did not clear it.")
     assert "solve_recaptcha" not in challenges.Detection("DataDome", "challenge").hint()
 
 
@@ -357,7 +394,7 @@ def widget_server(tmp_path: Path) -> Iterator[ThreadingHTTPServer]:
         widget.socket, server_side=True
     )
     page.clicks = widget.clicks = []  # type: ignore[attr-defined]
-    page.widget_port = widget.server_port  # type: ignore[attr-defined]
+    page.widget_port = widget.widget_port = widget.server_port  # type: ignore[attr-defined]
     for server in (page, widget):
         threading.Thread(target=server.serve_forever, daemon=True).start()
     yield page
@@ -377,10 +414,15 @@ def _config(sandbox_supported: bool) -> SessionConfig:
 
 
 @pytest.mark.browser
+@pytest.mark.parametrize("same_origin", [False, True])
 async def test_fetch_ticks_the_checkbox_and_returns_the_real_page(
-    widget_server, sandbox_supported
+    widget_server, sandbox_supported, same_origin
 ) -> None:
-    url = f"http://127.0.0.1:{widget_server.server_port}/pass"
+    url = (
+        f"https://www.google.com:{widget_server.widget_port}/pass"
+        if same_origin
+        else f"http://127.0.0.1:{widget_server.server_port}/pass"
+    )
     async with WebSkrapClient(default_config=_config(sandbox_supported)) as client:
         result = await client.fetch(url, text_only=True)
     assert (result.status, result.title, result.text) == (200, "Real page", "Welcome back")

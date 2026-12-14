@@ -408,7 +408,9 @@ def search_command(
     query: Annotated[str, typer.Argument(help="Words to search for.")],
     engine: Annotated[
         SearchEngine,
-        typer.Option("--engine", "-e", help="Search engine: bing (default) or ddg (DuckDuckGo)."),
+        typer.Option(
+            "--engine", "-e", help="Search engine: bing (default), ddg (DuckDuckGo) or google."
+        ),
     ] = SearchEngine.BING,
     max_results: Annotated[
         int,
@@ -446,9 +448,10 @@ def search_command(
 ) -> None:
     """Search the web through the stealth browser and list the organic hits.
 
-    Loads Bing's results page (or DuckDuckGo's HTML page with --engine ddg) and
-    prints each hit's title, URL and snippet with the engine's click-tracking
-    unwrapped. Google is not offered. A `blocked` failure means the engine
+    Loads Bing's results page (or DuckDuckGo's HTML page with --engine ddg, or
+    Google's with --engine google) and prints each hit's title, URL and snippet
+    with the engine's click-tracking unwrapped. Google needs --virtual-display.
+    A `blocked` failure means the engine
     served a bot challenge: switch engine or exit IP rather than retrying.
     """
     parsed_output_format = parse_output_format(output_format)

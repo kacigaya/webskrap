@@ -193,11 +193,11 @@ settings can share Chromium while they overlap, each with its own cookies and
 storage. Headed fetches, virtual-display fetches, and fetches with an explicit
 `user_data_dir` use separate browsers. The last keeps its on-disk state.
 
-`search` takes `query`, `engine` (`bing` by default, or `ddg`), `max_results`,
+`search` takes `query`, `engine` (`bing` by default, `ddg` or `google`), `max_results`,
 and the channel, profile, fingerprint and `user_data_dir` arguments of
 `stealth_fetch`. It returns `hits` (`title`, `url`, `snippet`) with the
 engine's click-tracking unwrapped, plus `hits_total` and `hits_truncated`.
-Google is not offered. A `blocked` error means the engine served a bot
+Google needs `virtual_display=True` or `headless=False`. Google throttles its result links, so after an 8-second budget some Google hits stay `google.com/goto` links. A `blocked` error means the engine served a bot
 challenge. Switch engine or exit IP instead of retrying.
 
 ## Interactive browser tools

@@ -654,7 +654,7 @@ def test_search_human_output_does_not_render_page_text_as_markup(monkeypatch: An
 @pytest.mark.parametrize(
     ("option", "value", "expected"),
     [
-        pytest.param("--engine", "google", "is not one of 'ddg', 'bing'", id="engine"),
+        pytest.param("--engine", "yahoo", "is not one of 'ddg', 'bing', 'google'", id="engine"),
         pytest.param("--format", "yaml", "human, json", id="output-format"),
         pytest.param(
             "--max-results", "-1", ("x>=0", "greater than or equal to 0"), id="max-results"

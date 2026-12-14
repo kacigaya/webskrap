@@ -5,9 +5,11 @@ Opt-in through ``solve_recaptcha`` for a page that blocks the site, where
 :func:`solve` for a checkbox inside a form (the ``browser_solve_captcha``
 action).
 
-Both widgets draw the checkbox in a cross-site iframe: reCAPTCHA's ``anchor``
-frame from ``www.google.com`` or ``www.recaptcha.net``, and hCaptcha's frame
-from ``*.hcaptcha.com``. Both mark it ``role=checkbox`` and report the result
+Both widgets draw the checkbox in an iframe: reCAPTCHA's ``anchor`` frame from
+``www.google.com`` or ``www.recaptcha.net``, and hCaptcha's frame from
+``*.hcaptcha.com``. On a same-site page, such as Google's own block page,
+Chromium keeps the frame in the page's process. Both mark it
+``role=checkbox`` and report the result
 in ``aria-checked``. CDP's DOM reads them without running anything in the
 page, and the box is measured again right before every click.
 
@@ -31,7 +33,7 @@ from dataclasses import dataclass, field
 from typing import Any
 from urllib.parse import urlsplit
 
-from webskrap.challenges.turnstile import box, click, isolated_frames, shift, wander
+from webskrap.challenges.turnstile import box, click, shift, wander
 from webskrap.driver import cdp_dom
 from webskrap.driver.cdp import CDPPage
 from webskrap.driver.human import Box, uniform
@@ -162,8 +164,12 @@ async def locate(page: CDPPage) -> Widget | None:
     """
     widget: Widget | None = None
     challenged = False
-    for frame in await isolated_frames(page):
-        provider = provider_of(frame.url)
+    try:
+        frames = await cdp_dom.frames(page)
+    except WebSkrapError:
+        return None
+    for frame in frames:
+        provider = provider_of(frame.url) if frame.owner is not None else None
         if provider is None:
             continue
         widget = widget or Widget(provider, None, False, False)
@@ -172,9 +178,9 @@ async def locate(page: CDPPage) -> Widget | None:
                 frame.offset_x > _OFF_SCREEN and frame.offset_y > _OFF_SCREEN
             )
             continue
-        found = await _checkbox_in(frame.page)
+        found = await _checkbox_in(frame)
         if found is not None and widget.box is None:
-            widget = Widget(provider, shift(found[0], frame), found[1], False)
+            widget = Widget(provider, found[0], found[1], False)
     if widget is not None:
         widget.challenged = challenged
     return widget
@@ -200,23 +206,56 @@ async def _is_challenge(page: CDPPage, frame: cdp_dom.Frame) -> bool:
     return "frame=challenge" in urlsplit(src).fragment
 
 
-async def _checkbox_in(frame: CDPPage) -> tuple[Box, bool] | None:
-    """Return the drawn checkbox in ``frame``'s viewport and whether it is ticked."""
+async def _checkbox_in(frame: cdp_dom.Frame) -> tuple[Box, bool] | None:
+    """Return the drawn checkbox in the top viewport and whether it is ticked.
+
+    An out-of-process frame has its own session and viewport, so its box is
+    shifted. An in-process frame of the top page shares its session: its
+    document is found under the ``<iframe>`` element, and its box is already in
+    the top viewport. An in-process frame inside an out-of-process one is
+    skipped, since the offset of its viewport is not known.
+    """
+    if frame.owner is None:
+        return None
+    session = frame.page
+    owner_session, owner = frame.owner
+    shared = owner_session == session.session_id
+    if shared and owner_session != frame.top.session_id:
+        return None
     try:
-        document = await frame.send("DOM.getDocument", {"depth": 0})
-        found = await frame.send(
-            "DOM.querySelector",
-            {"nodeId": document["root"]["nodeId"], "selector": "[role=checkbox]"},
+        if shared:
+            document = await session.send("DOM.getDocument", {"depth": -1, "pierce": True})
+            root = _content_document(document["root"], owner)
+        else:
+            root = (await session.send("DOM.getDocument", {"depth": 0}))["root"].get("nodeId")
+        if not root:
+            return None
+        found = await session.send(
+            "DOM.querySelector", {"nodeId": root, "selector": "[role=checkbox]"}
         )
         node_id = found.get("nodeId")
         if not node_id:
             return None
-        model = await frame.send("DOM.getBoxModel", {"nodeId": node_id})
-        attributes = (await frame.send("DOM.getAttributes", {"nodeId": node_id}))["attributes"]
+        model = await session.send("DOM.getBoxModel", {"nodeId": node_id})
+        attributes = (await session.send("DOM.getAttributes", {"nodeId": node_id}))["attributes"]
     except WebSkrapError:
         return None
     drawn = box(model["model"]["content"])
     if drawn is None:
         return None
     names = dict(zip(attributes[::2], attributes[1::2], strict=False))
-    return drawn, names.get("aria-checked") == "true"
+    return (drawn if shared else shift(drawn, frame)), names.get("aria-checked") == "true"
+
+
+def _content_document(node: dict[str, Any], owner: int) -> int | None:
+    """Return the node id of the document inside the ``<iframe>`` ``owner``."""
+    stack = [node]
+    while stack:
+        current = stack.pop()
+        if current.get("backendNodeId") == owner:
+            return current.get("contentDocument", {}).get("nodeId")
+        stack.extend(current.get("children", []))
+        stack.extend(current.get("shadowRoots", []))
+        if "contentDocument" in current:
+            stack.append(current["contentDocument"])
+    return None

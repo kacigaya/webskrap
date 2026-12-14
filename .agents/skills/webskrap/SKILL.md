@@ -9,9 +9,9 @@ WebSkrap is an async Python scraping package that drives Chromium through its
 own Chrome DevTools Protocol (CDP) client, with no Playwright. The Python API,
 `webskrap` CLI, and `webskrap-mcp` server share core behavior.
 
-WebSkrap loads known URLs. To find URLs it loads DuckDuckGo or Bing's
-results page in the same browser and parses the hits. It calls no search API
-and it does not offer Google.
+WebSkrap loads known URLs. To find URLs it loads the results page of Bing,
+DuckDuckGo or Google in the same browser and parses the hits.
+It calls no search API.
 
 ## Workflow
 

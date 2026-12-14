@@ -35,7 +35,7 @@ from webskrap.errors import (
     WebSkrapError,
 )
 from webskrap.scraping.results import FetchResult, Link, SearchResult
-from webskrap.scraping.search import parse_results, search_url
+from webskrap.scraping.search import parse_results, resolve_redirects, search_url
 from webskrap.security.urls import validate_url
 
 # Collects every anchor's resolved absolute URL once, in document order, and
@@ -260,28 +260,31 @@ class WebSkrapSession:
         async with self._open_page(text_only=text_only and not screenshot) as (page, documents):
             deadline = time.monotonic() + timeout_s
             response = await page.goto(url, wait_until=wait_until, timeout_s=timeout_s)
+            solving = {
+                "solve_cloudflare": _override(solve_cloudflare, self.config.solve_cloudflare),
+                "solve_datadome": _override(solve_datadome, self.config.solve_datadome),
+                "solve_perimeterx": _override(solve_perimeterx, self.config.solve_perimeterx),
+                "solve_recaptcha": _override(solve_recaptcha, self.config.solve_recaptcha),
+            }
             response = await settle(
-                page,
-                documents,
-                response,
-                wait_until=wait_until,
-                deadline=deadline,
-                solve_cloudflare=_override(solve_cloudflare, self.config.solve_cloudflare),
-                solve_datadome=_override(solve_datadome, self.config.solve_datadome),
-                solve_perimeterx=_override(solve_perimeterx, self.config.solve_perimeterx),
-                solve_recaptcha=_override(solve_recaptcha, self.config.solve_recaptcha),
+                page, documents, response, wait_until=wait_until, deadline=deadline, **solving
             )
             headers = response_headers(response)
             status = response_status(response)
-            await raise_for_challenge(page, headers, status, deadline=deadline)
+            await raise_for_challenge(page, headers, status, deadline=deadline, solving=solving)
             declined = await self._decline_after_navigation(
                 page, wait_until, decline_cookies=decline_cookies
             )
             if ready_selector is not None:
                 await _wait_visible(
-                    page, ready_selector, timeout_s=timeout_s, headers=headers, status=status
+                    page,
+                    ready_selector,
+                    timeout_s=timeout_s,
+                    headers=headers,
+                    status=status,
+                    solving=solving,
                 )
-            await raise_for_challenge(page, headers, status, deadline=deadline)
+            await raise_for_challenge(page, headers, status, deadline=deadline, solving=solving)
             state = await page.evaluate(
                 _EXTRACT_SCRIPT,
                 {
@@ -357,23 +360,31 @@ class WebSkrapSession:
             # the wait survives the interstitial's navigation.
             await _wait_attached(page, "body > *", timeout_s=timeout_s)
             # The same provider check as fetch, before the engine's own markers.
+            solving = {
+                "solve_cloudflare": self.config.solve_cloudflare,
+                "solve_datadome": self.config.solve_datadome,
+                "solve_perimeterx": self.config.solve_perimeterx,
+                "solve_recaptcha": self.config.solve_recaptcha,
+            }
             response = await settle(
                 page,
                 documents,
                 response,
                 wait_until="domcontentloaded",
                 deadline=deadline,
-                solve_cloudflare=self.config.solve_cloudflare,
-                solve_datadome=self.config.solve_datadome,
-                solve_perimeterx=self.config.solve_perimeterx,
-                solve_recaptcha=self.config.solve_recaptcha,
+                **solving,
             )
             await raise_for_challenge(
-                page, response_headers(response), response_status(response), deadline=deadline
+                page,
+                response_headers(response),
+                response_status(response),
+                deadline=deadline,
+                solving=solving,
             )
             declined = await self._decline_after_navigation(page, "domcontentloaded")
             state = await page.evaluate(_EXTRACT_SCRIPT, {"text_only": False, "max_links": None})
-        hits = parse_results(engine, state["text"])
+            hits = parse_results(engine, state["text"])
+            shown = await resolve_redirects(page, hits[: max(0, max_results)])
         status = response_status(response)
         return SearchResult(
             query=query,
@@ -382,7 +393,7 @@ class WebSkrapSession:
             final_url=state["url"],
             status=status,
             ok=_http_ok(status),
-            hits=hits[: max(0, max_results)],
+            hits=shown,
             hits_total=len(hits),
             timings={"elapsed_ms": (time.perf_counter() - started) * 1000},
             cookie_notice_declined=declined,
@@ -545,7 +556,13 @@ def _override(value: bool | None, default: bool) -> bool:
 
 
 async def _wait_visible(
-    page: CDPPage, target: str, *, timeout_s: float, headers: dict[str, str], status: int | None
+    page: CDPPage,
+    target: str,
+    *,
+    timeout_s: float,
+    headers: dict[str, str],
+    status: int | None,
+    solving: dict[str, bool],
 ) -> None:
     """Wait for ``target`` (CSS or ref) to be visible; check for a challenge on timeout."""
 
@@ -558,7 +575,7 @@ async def _wait_visible(
         if exc.code is not ErrorCode.TIMEOUT:
             raise
         # A challenge can replace the page while readiness is pending.
-        await raise_for_challenge(page, headers, status, deadline=time.monotonic())
+        await raise_for_challenge(page, headers, status, deadline=time.monotonic(), solving=solving)
         raise
 
 
