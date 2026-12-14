@@ -405,9 +405,9 @@ class _GotoHandler(BaseHTTPRequestHandler):
         token = parse_qs(urlsplit(self.path).query).get("url", [""])[0]
         if not self.path.startswith("/goto"):
             self._reply(200, "<html><body>results</body></html>")
-        elif token in ("direct", "after-wait"):
+        elif token in REDIRECTS:
             self.send_response(302)
-            self.send_header("Location", f"https://dest.example.test/{token}")
+            self.send_header("Location", REDIRECTS[token])
             self.end_headers()
         elif token in WAIT_PAGES:
             self._reply(200, WAIT_PAGES[token])
@@ -424,6 +424,10 @@ class _GotoHandler(BaseHTTPRequestHandler):
         pass
 
 
+REDIRECTS = {
+    "direct": "https://dest.example.test/direct",
+    "after-wait": "https://dest.example.test/after-wait",
+}
 WAIT_PAGES = {
     "wait": "<script>var delayMillis=150;var redirectUrl='/goto?url\\x3dafter-wait';</script>",
     "too-long": "<script>var delayMillis=60000;var redirectUrl='/goto?url\\x3ddirect';</script>",
