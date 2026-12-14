@@ -90,6 +90,11 @@ jobs:
       # Runner images ship Chrome, so its system libraries are already there.
       - name: Install Chrome for Testing
         run: uv run webskrap install
+      - name: Keep Windows browser profiles off the system drive
+        if: runner.os == 'Windows'
+        run: |
+          "TMP=$env:RUNNER_TEMP" >> $env:GITHUB_ENV
+          "TEMP=$env:RUNNER_TEMP" >> $env:GITHUB_ENV
       - name: Test
         env:
           COVERAGE_FILE: .coverage.browser
