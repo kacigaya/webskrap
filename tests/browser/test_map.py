@@ -89,7 +89,11 @@ def _proxy(routes: dict[str, Reply], username: str, password: str) -> Iterator[s
 
 
 @contextmanager
-def _serve(routes: dict[str, Reply], agents: dict[str, str] | None = None) -> Iterator[str]:
+def _serve(
+    routes: dict[str, Reply],
+    agents: dict[str, str] | None = None,
+    times: dict[str, float] | None = None,
+) -> Iterator[str]:
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, format: str, *args: Any) -> None:
             return
@@ -99,6 +103,8 @@ def _serve(routes: dict[str, Reply], agents: dict[str, str] | None = None) -> It
             base = f"http://127.0.0.1:{self.server.server_port}"
             if agents is not None:
                 agents[self.path] = self.headers.get("User-Agent", "")
+            if times is not None:
+                times.setdefault(self.path, time.monotonic())
             if reply.delay:
                 time.sleep(reply.delay)
             self.send_response(reply.status)
@@ -264,7 +270,7 @@ async def test_off_scope_start_redirect_stops_with_reason(sandbox_supported: boo
 @pytest.mark.asyncio
 async def test_robots_served_as_html_disallows_the_origin(sandbox_supported: bool) -> None:
     routes = {
-        "/robots.txt": Reply(body=b"<html>Checking your browser</html>"),
+        "/robots.txt": Reply(status=503, body=b"<html>Checking your browser</html>"),
         "/sitemap.xml": Reply(body=_xml("{base}/a"), type="application/xml"),
         "/": _page("/b"),
     }
@@ -426,3 +432,80 @@ async def test_helper_reads_carry_the_page_user_agent(sandbox_supported: bool) -
 
     assert agents["/robots.txt"]
     assert agents["/robots.txt"] == agents["/"] == agents["/sitemap.xml"]
+
+
+@pytest.mark.asyncio
+async def test_html_not_found_for_robots_does_not_stop_discovery(sandbox_supported: bool) -> None:
+    routes = {
+        "/robots.txt": Reply(status=404, body=b"<html>Not found</html>"),
+        "/sitemap.xml": Reply(body=_xml("{base}/a"), type="application/xml"),
+    }
+    with _serve(routes) as base:
+        async with WebSkrapClient(default_config=_map_config(sandbox_supported)) as client:
+            result = await client.map(f"{base}/", page_links=False)
+
+    assert [entry.url for entry in result.entries] == [f"{base}/a"]
+
+
+@pytest.mark.asyncio
+async def test_helper_read_fetches_no_favicon_before_robots(sandbox_supported: bool) -> None:
+    routes = {"/robots.txt": Reply(body=b"User-agent: *\nDisallow: /\n", type="text/plain")}
+    agents: dict[str, str] = {}
+    with _serve(routes, agents) as base:
+        async with WebSkrapClient(default_config=_map_config(sandbox_supported)) as client:
+            result = await client.map(f"{base}/", page_links=False)
+
+    assert result.entries == []
+    assert set(agents) == {"/robots.txt"}
+
+
+@pytest.mark.asyncio
+async def test_non_ascii_robots_rule_blocks_the_percent_encoded_hop(
+    sandbox_supported: bool,
+) -> None:
+    routes = {
+        "/robots.txt": Reply(body="User-agent: *\nDisallow: /café\n".encode(), type="text/plain"),
+        "/start": Reply(status=302, location="{base}/caf%C3%A9"),
+    }
+    agents: dict[str, str] = {}
+    with _serve(routes, agents) as base:
+        async with WebSkrapClient(default_config=_map_config(sandbox_supported)) as client:
+            result = await client.map(f"{base}/start")
+
+    assert result.stop_reason == "start_robots"
+    assert "/caf%C3%A9" not in agents
+
+
+@pytest.mark.asyncio
+async def test_crawl_delay_paces_map_requests_to_the_origin(sandbox_supported: bool) -> None:
+    routes = {
+        "/robots.txt": Reply(
+            body=b"User-agent: *\nCrawl-delay: 1\nSitemap: {base}/sitemap.xml\n", type="text/plain"
+        ),
+        "/sitemap.xml": Reply(body=_xml("{base}/a"), type="application/xml"),
+    }
+    times: dict[str, float] = {}
+    with _serve(routes, times=times) as base:
+        async with WebSkrapClient(default_config=_map_config(sandbox_supported)) as client:
+            result = await client.map(f"{base}/", page_links=False)
+
+    assert [entry.url for entry in result.entries] == [f"{base}/a"]
+    assert times["/sitemap.xml"] - times["/robots.txt"] >= 0.9
+
+
+@pytest.mark.asyncio
+async def test_crawl_delay_past_the_deadline_ends_discovery(sandbox_supported: bool) -> None:
+    routes = {
+        "/robots.txt": Reply(
+            body=b"User-agent: *\nCrawl-delay: 30\nSitemap: {base}/sitemap.xml\n", type="text/plain"
+        ),
+        "/sitemap.xml": Reply(body=_xml("{base}/a"), type="application/xml"),
+    }
+    agents: dict[str, str] = {}
+    with _serve(routes, agents) as base:
+        async with WebSkrapClient(default_config=_map_config(sandbox_supported)) as client:
+            result = await client.map(f"{base}/", page_links=False, max_seconds=3)
+
+    assert result.stop_reason == "deadline"
+    assert result.entries == []
+    assert "/sitemap.xml" not in agents

@@ -130,17 +130,48 @@ async def test_served_page_without_check_answers_every_paused_request_with_the_b
     ][0]["body"]
 
 
-async def test_served_page_with_check_serves_only_the_document_and_judges_the_rest() -> None:
+async def test_served_page_with_check_serves_the_document_and_judges_only_scripted_requests() -> (
+    None
+):
     seen: list[str] = []
 
     async def check(url: str) -> str | None:
         seen.append(url)
         return "off_scope"
 
-    browser = await _serve_paused(check, _DOCUMENT, _IMAGE_URL)
+    xhr = {
+        "requestId": "3",
+        "resourceType": "XHR",
+        "frameId": "PAGE",
+        "request": {"url": "http://site.test/r.json"},
+    }
+    browser = await _serve_paused(check, _DOCUMENT, _IMAGE_URL, xhr)
 
-    assert seen == ["http://site.test/a.png"]
-    assert _answered(browser) == [("Fetch.fulfillRequest", "1"), ("Fetch.failRequest", "2")]
+    assert seen == ["http://site.test/r.json"]
+    assert _answered(browser) == [
+        ("Fetch.fulfillRequest", "1"),
+        ("Fetch.failRequest", "2"),
+        ("Fetch.failRequest", "3"),
+    ]
+
+
+async def test_served_page_with_check_fails_unscripted_requests_without_judging_them() -> None:
+    seen: list[str] = []
+
+    async def check(url: str) -> str | None:
+        seen.append(url)
+        return None
+
+    favicon = {
+        "requestId": "4",
+        "resourceType": "Other",
+        "frameId": "PAGE",
+        "request": {"url": "http://site.test/favicon.ico"},
+    }
+    browser = await _serve_paused(check, _DOCUMENT, favicon)
+
+    assert seen == []
+    assert _answered(browser) == [("Fetch.fulfillRequest", "1"), ("Fetch.failRequest", "4")]
 
 
 async def test_served_page_answers_only_proxy_challenges_with_the_credentials() -> None:

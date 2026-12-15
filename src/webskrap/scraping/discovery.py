@@ -41,6 +41,7 @@ PAGE_LINKS = 2000
 ROBOTS_TIMEOUT_S = 10.0
 _PARSE_CHUNK = 1 << 16
 _SITEMAP_FALLBACKS = ("/sitemap.xml", "/sitemap_index.xml")
+_UNREACHABLE_STATUSES = frozenset({401, 403, 429, 503})
 _CHALLENGE_HEADERS = {"cf-mitigated": ("challenge",), "x-amzn-waf-action": ("challenge", "captcha")}
 
 
@@ -81,12 +82,15 @@ def _robots_rules(resource: Resource) -> robots.RobotsRules:
     challenged = any(
         resource.headers.get(name) in values for name, values in _CHALLENGE_HEADERS.items()
     )
-    html = "html" in resource.content_type.lower()
-    if resource.error is not None or status is None or html or challenged:
+    if resource.error is not None or status is None or challenged:
+        return robots.RobotsRules.disallow_all()
+    if status in _UNREACHABLE_STATUSES:
         return robots.RobotsRules.disallow_all()
     if 400 <= status < 500:
         return robots.RobotsRules.allow_all()
     if 200 <= status < 300:
+        if "html" in resource.content_type.lower():
+            return robots.RobotsRules.allow_all()
         return robots.RobotsRules.parse(resource.body.decode("utf-8", errors="replace"))
     return robots.RobotsRules.disallow_all()
 
@@ -107,6 +111,7 @@ class _Discovery:
         self.limit = limit
         self.deadline = deadline
         self.origins: dict[str, robots.RobotsRules] = {}
+        self.last_request: dict[str, float] = {}
         self.entries: dict[str, MapEntry] = {}
 
     def _budget(self, cap: float) -> float:
@@ -117,6 +122,15 @@ class _Discovery:
     def _check_deadline(self) -> None:
         if self.deadline is not None and time.monotonic() >= self.deadline:
             raise TimeoutError
+
+    async def _pace(self, origin: str) -> None:
+        rules = self.origins.get(origin)
+        last = self.last_request.get(origin)
+        if rules is None or rules.crawl_delay is None or last is None:
+            return
+        wait = last + rules.crawl_delay - time.monotonic()
+        if wait > 0:
+            await asyncio.sleep(wait)
 
     def _add(
         self, href: str, source: Literal["sitemap", "page"], lastmod: str | None = None
@@ -174,11 +188,13 @@ class _Discovery:
         else:
             rules = _robots_rules(resource)
         self.origins[origin] = rules
+        self.last_request[origin] = time.monotonic()
         return rules
 
     async def _sitemap_document(self, url: str) -> sitemap.SitemapParser | None:
         """Return the parsed sitemap, or None when no sitemap document was served."""
         self._check_deadline()
+        await self._pace(_origin(url))
         try:
             resource = await read_resource(
                 self.session,
@@ -189,6 +205,7 @@ class _Discovery:
             )
         except TimeoutError:
             return None
+        self.last_request[_origin(url)] = time.monotonic()
         if resource.error is not None or resource.status is None:
             return None
         if not 200 <= resource.status < 300 or "html" in resource.content_type:
@@ -234,6 +251,7 @@ class _Discovery:
             return None
         gate = HopGate(lambda target: self._hop_refusal(target, start_page=True))
         self._check_deadline()
+        await self._pace(origin)
         try:
             page = await self.session.fetch(
                 self.start,
@@ -243,11 +261,13 @@ class _Discovery:
                 _hops=gate,
             )
         except WebSkrapError:
+            self.last_request[origin] = time.monotonic()
             if gate.refusal == "off_scope":
                 return "start_off_scope"
             if gate.refusal == "robots":
                 return "start_robots"
             raise
+        self.last_request[origin] = time.monotonic()
         for link in page.links:
             self._add(link.href, "page")
         return None

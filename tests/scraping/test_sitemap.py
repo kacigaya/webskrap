@@ -1,4 +1,5 @@
 import gzip
+import time
 
 import pytest
 
@@ -100,10 +101,12 @@ def test_unclosed_tag_drops_entries_and_never_adds_wrong_ones() -> None:
         "<url><loc>https://h/b</loc></url>"
         "<url><loc>https://h/c</loc>"
     )
-    assert _parse(text).urls == [
-        SitemapEntry("https://h/a", None),
-        SitemapEntry("https://h/b", None),
-    ]
+    assert _parse(text).urls == [SitemapEntry("https://h/b", None)]
+
+
+def test_field_closed_implicitly_by_its_parent_is_discarded() -> None:
+    text = "<urlset><url><loc>https://h/wrong</url><url><loc>https://h/right</loc></url></urlset>"
+    assert _parse(text).urls == [SitemapEntry("https://h/right", None)]
 
 
 def test_element_depth_limit_stops_parsing() -> None:
@@ -208,3 +211,18 @@ def test_decompression_bomb_is_capped() -> None:
     bomb = gzip.compress(b"\x00" * (10 * 1024 * 1024 + 1))
     with pytest.raises(ValueError, match="size budget"):
         decompress(bomb, sitemap.MAX_DECOMPRESSED_BYTES)
+
+
+def test_gzip_member_cap_accepts_the_limit_and_refuses_one_more() -> None:
+    empty = gzip.compress(b"")
+    assert sitemap.decompress(empty * sitemap.MAX_GZIP_MEMBERS, 1024) == b""
+    with pytest.raises(ValueError, match="too many members"):
+        sitemap.decompress(empty * (sitemap.MAX_GZIP_MEMBERS + 1), 1024)
+
+
+def test_many_empty_gzip_members_are_refused_quickly() -> None:
+    data = gzip.compress(b"") * 2000
+    started = time.perf_counter()
+    with pytest.raises(ValueError):
+        sitemap.decompress(data, 1024)
+    assert time.perf_counter() - started < 5

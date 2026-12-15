@@ -100,3 +100,10 @@ def test_rule_over_the_length_limit_is_ignored() -> None:
 def test_wildcard_pattern_with_many_stars_is_bounded() -> None:
     pattern = "/" + "*a" * 200 + "*b$"
     assert RobotsRules.parse(f"User-agent: *\nDisallow: {pattern}").allows("/" + "a" * 2000)
+
+
+@pytest.mark.parametrize("path", ["/café", "/caf%C3%A9", "/caf%c3%a9/menu"])
+def test_non_ascii_rule_matches_its_percent_encoded_path(path: str) -> None:
+    rules = RobotsRules.parse("User-agent: *\nDisallow: /café\n")
+
+    assert rules.allows(path) is False

@@ -19,6 +19,7 @@ from urllib.parse import urlsplit
 from webskrap.config.models import SessionConfig
 from webskrap.config.profile import BrowserProfile
 from webskrap.driver import cdp_setup
+from webskrap.driver.cdp import CDPPage
 from webskrap.driver.cdp_setup import HopJudge
 from webskrap.driver.launch import CDPBrowser
 from webskrap.driver.private_net import PrivateNetGuard
@@ -136,6 +137,11 @@ async def read_resource(
     parts = urlsplit(url)
     origin = f"{parts.scheme}://{parts.netloc}/"
     expression = f"({_READ_SCRIPT})({json.dumps({'url': url, 'maxBytes': max_bytes})})"
+
+    async def prepare(page: CDPPage) -> None:
+        await page.send("Network.setBypassServiceWorker", {"bypass": True})
+        await cdp_setup.apply_identity(page, session.config, session.profile)
+
     async with asyncio.timeout(timeout_s):
         async with cdp_setup.served_page(
             session.browser,
@@ -143,9 +149,8 @@ async def read_resource(
             context_id=session._context_id,
             check=judge,
             credentials=cdp_setup.proxy_credentials(session.config),
-            prepare=lambda page: cdp_setup.apply_identity(page, session.config, session.profile),
+            prepare=prepare,
         ) as page:
-            await page.send("Network.setBypassServiceWorker", {"bypass": True})
             world = await page.send(
                 "Page.createIsolatedWorld",
                 {
