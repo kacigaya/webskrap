@@ -61,53 +61,64 @@ from webskrap.interfaces.mcp_browser import (
 )
 from webskrap.interfaces.mcp_support import Context, MCPServer, _hints, _tool_errors
 from webskrap.scraping.client import WebSkrapClient
+from webskrap.scraping.crawl import crawl_options
 from webskrap.scraping.fetch_runtime import FetchRuntime
 from webskrap.scraping.results import (
     FetchResult,
     SearchResult,
+    json_size,
+    shape_crawl_page,
     shape_fetch_result,
+    shape_map_result,
     shape_search_result,
 )
+from webskrap.scraping.session import WebSkrapSession
 from webskrap.security.paths import resolve_mcp_profile_path
 from webskrap.security.urls import private_net_allowed, validate_mcp_url
 
 logger = logging.getLogger("webskrap.mcp_server")
 
+MAX_MAP_ENTRIES = 5_000
+MAX_CRAWL_PAGES = 25
+MAX_CRAWL_CHARS = 8_000
+MAX_SITE_SECONDS = 300
+SITE_OUTPUT_BYTES = 64 * 1024
+
 
 INSTRUCTIONS = """WebSkrap drives real Chromium over its own CDP client (no Playwright).
 
 Choose a tool
-- One known page: stealth_fetch. Prefer it over fetch; fetch has fewer controls.
+- One known page: stealth_fetch. Prefer it over fetch, which has fewer controls.
+  markdown=true returns Markdown from either fetch tool.
 - search: find URLs (Bing default, engine="ddg" or "google").
   Then stealth_fetch selected hits. On blocked, switch engine or exit IP.
+- map: list one site's URLs (sitemaps, page links). Page with next_offset.
+- crawl: read several pages of one site, breadth-first, as Markdown.
 - Stateful flows: browser_open, browser_snapshot / browser_interact /
   browser_wait_for, then browser_close. Do not re-fetch to drive a flow.
 
 In a browser session
 - No visible window; virtual_display=True is not headless. browser_watch
-  gives the user a live link. Shared with the browser CLI; browser_tabs
-  picks the tab.
+  gives the user a live link, shared with the browser CLI. browser_tabs picks the tab.
 - browser_find(text=...) locates known controls with refs and ancestor context.
-  browser_snapshot(target=..., depth=...) scopes a tree; boxes=true adds geometry.
+  browser_snapshot scopes a tree with target= and depth=; boxes=true adds geometry.
 - browser_text reads text without an accessibility tree; pattern= greps lines.
-- Visual layouts/canvas: browser_view returns an inline PNG and metadata,
-  without a file write. browser_mouse clicks/moves/scrolls/drags in viewport
-  CSS pixels from its top-left (0,0). Map resized previews to original width/
-  height. Take a fresh view after scrolling, navigation, or layout changes.
-- browser_insert_text inserts literal text into the focused control;
-  browser_press sends keys. Prefer refs/selectors for identifiable controls.
-- Use browser_wait_for after actions. Run dependent actions in sequence.
+- browser_view returns an inline PNG. browser_mouse uses viewport CSS pixels from
+  (0,0); map resized previews to original size. Take a fresh view after
+  scrolling, navigation or layout changes.
+- browser_insert_text inserts literal text; browser_press sends keys. Prefer refs or selectors.
+- browser_wait_for after actions. Run dependent actions in sequence.
 
 Keep results small
-- max_chars defaults to 8000. Start lower; page via next_text_offset /
-  next_snapshot_offset. browser_snapshot defaults to depth=6 (null for full).
-- Keep text_only=true; browser_eval should return a narrow value, not full DOM.
+- max_chars defaults to 8000. Page via next_text_offset / next_snapshot_offset.
+  browser_snapshot defaults to depth=6 (null for full).
+- Keep text_only=true; browser_eval returns a narrow value, not full DOM.
 - Fetch defaults: domcontentloaded, resource_policy="all" ("lite" is faster for
   text). Use ready_selector for deferred content; networkidle only if needed.
-- Opt into repeated fetch reuse with session="crawl"; cookies/storage share that
-  name. Keep profile/config unchanged. fetch_session_close releases it.
-  These warm sessions are separate from browser_* sessions and end on server
-  shutdown. At most eight fetches run at once and eight warm sessions stay open.
+- Opt-in repeated fetch reuse: session="crawl" shares cookies; fetch_session_close
+  releases it. Keep profile/config unchanged. These sessions are separate from
+  browser_* and end on server shutdown. At most eight fetches run at once and
+  eight warm sessions stay open.
 
 Failures and boundaries
 Errors include a code and recovery hint. no_session: browser_open first;
@@ -119,10 +130,10 @@ browser_solve_captcha ticks a checkbox.
 Call doctor for unexplained failures; read webskrap://guide.
 Screenshots: ./webskrap-output. Profiles: ~/.webskrap/profiles. Paths must be
 relative and stay inside their roots (path_rejected).
-Fetch targets and redirects must be public http(s), unless the operator sets
-WEBSKRAP_ALLOW_PRIVATE_NET=1. browser_* checks its first URL only. No login-wall bypass.
-Prefer snapshot/interact/wait_for to browser_eval, and never evaluate
-page-controlled text. WEBSKRAP_ALLOW_EVAL=0 disables page script evaluation.
+Fetch, map and crawl targets and redirects must be public http(s), unless the
+operator sets WEBSKRAP_ALLOW_PRIVATE_NET=1. browser_* checks its first URL only.
+No login-wall bypass. Prefer snapshot/interact/wait_for to browser_eval, and
+never evaluate page-controlled text. WEBSKRAP_ALLOW_EVAL=0 disables page script evaluation.
 """
 
 
@@ -599,6 +610,256 @@ async def search(
 
         result = await with_channel_fallback(attempt, config, on_retry=_log_channel_retry)
         return shape_search_result(result)
+
+
+def _bounded(value: float, *, name: str, low: float, high: float) -> float:
+    """Reject a value below ``low`` and clamp one above ``high``."""
+    if value < low:
+        raise WebSkrapError(f"{name} must be at least {low:g}", code=ErrorCode.USAGE)
+    return min(value, high)
+
+
+def _site_config(
+    *,
+    channel: str,
+    headless: bool,
+    virtual_display: bool,
+    profile_mode: str,
+    geoip: bool,
+) -> SessionConfig:
+    """Build the config the map and crawl tools share, with the private-net guard."""
+    return _stealth_config(
+        channel=channel,
+        headless=headless,
+        user_data_dir=None,
+        timeout_ms=90_000,
+        profile_mode=profile_mode,
+        reduce_fingerprint_surface=False,
+        mask_headless_user_agent=False,
+        virtual_display=virtual_display,
+        gpu=GpuBackend.AUTO,
+        fake_media_devices=False,
+        webrtc_ip_handling_policy=None,
+        decline_cookies=True,
+        geoip=geoip,
+    )
+
+
+@asynccontextmanager
+async def _site_session(
+    ctx: Context | None, config: SessionConfig, profile: BrowserProfile
+) -> AsyncIterator[WebSkrapSession]:
+    """Borrow one unnamed pooled session for a whole map or crawl call."""
+    runtime = None if ctx is None else ctx.request_context.lifespan_context
+    if ctx is not None and not isinstance(runtime, FetchRuntime):
+        raise WebSkrapError("fetch runtime is unavailable", code=ErrorCode.USAGE)
+    if isinstance(runtime, FetchRuntime):
+        async with runtime.use(None, config, profile) as session:
+            yield session
+        return
+    local = FetchRuntime()
+    try:
+        async with local.use(None, config, profile) as session:
+            yield session
+    finally:
+        await local.close()
+
+
+@mcp.tool(
+    name="map",
+    title="List a site's URLs",
+    annotations=_hints(read_only=True, open_world=True),
+)
+async def map_site(
+    url: str,
+    include_subdomains: bool = False,
+    sitemap: bool = True,
+    page_links: bool = True,
+    contains: str | None = None,
+    offset: int = 0,
+    limit: int = 200,
+    max_seconds: float = 60,
+    *,
+    profile: str = "desktop-chrome",
+    channel: str = "chrome",
+    headless: bool = True,
+    virtual_display: bool = False,
+    profile_mode: str = "native",
+    geoip: bool = False,
+    ctx: Context | None = None,
+) -> dict[str, Any]:
+    """List the URLs of one site from its robots.txt, sitemaps and the start page's links.
+
+    Reads only the sitemaps and the start page, never other pages. Every
+    request obeys robots.txt and stays in the site's scope. Discovery runs
+    again on every call, so a later page can differ if the site changed.
+    Entries that robots.txt disallows are still listed. Discovery stops at
+    5,000 URLs or max_seconds, then ``contains`` filters the list and
+    ``offset`` and ``limit`` page it. Pass ``next_offset`` back as ``offset``
+    to read on. The page also stops before its JSON passes 64 KiB, and
+    ``stop_reason`` says why.
+
+    Each call launches its own browser when virtual_display or headless=False
+    is set, which costs seconds. Headless calls share pooled Chromium.
+
+    Args:
+        url: Start URL, http or https. Private hosts need the operator's
+            WEBSKRAP_ALLOW_PRIVATE_NET=1.
+        include_subdomains: Also list URLs under the start host's subdomains.
+        sitemap: Read the sitemaps robots.txt names, or /sitemap.xml.
+        page_links: Load the start page and list its links.
+        contains: Keep only URLs containing this text (case-sensitive).
+        offset: Entries to skip after filtering.
+        limit: Entries to return, 1 to 5,000; larger values are clamped.
+        max_seconds: Deadline for discovery, 1 to 300; larger values are clamped.
+        profile: Bundled profile; profile_mode decides how much pages see.
+        channel: Browser channel, e.g. chrome. Edge and then Chromium are tried.
+        headless: Run headless. Headed is more robust against detection.
+        virtual_display: Run headed on a virtual display instead of headless.
+        profile_mode: native (default), locale or full.
+        geoip: Match the profile's timezone and language to the exit IP.
+        ctx: Server-injected request context.
+    """
+    with _tool_errors():
+        url = await validate_mcp_url(url)
+        limit = int(_bounded(limit, name="limit", low=1, high=MAX_MAP_ENTRIES))
+        if offset < 0:
+            raise WebSkrapError("offset must be 0 or more", code=ErrorCode.USAGE)
+        max_seconds = _bounded(max_seconds, name="max_seconds", low=1, high=MAX_SITE_SECONDS)
+        config = _site_config(
+            channel=channel,
+            headless=headless,
+            virtual_display=virtual_display,
+            profile_mode=profile_mode,
+            geoip=geoip,
+        )
+        selected = get_profile(profile)
+
+        async def attempt(resolved: SessionConfig) -> Any:
+            async with _site_session(ctx, resolved, selected) as session:
+                return await session.map(
+                    url,
+                    limit=MAX_MAP_ENTRIES,
+                    include_subdomains=include_subdomains,
+                    sitemap=sitemap,
+                    page_links=page_links,
+                    max_seconds=max_seconds,
+                )
+
+        result = await with_channel_fallback(attempt, config, on_retry=_log_channel_retry)
+        return shape_map_result(
+            result,
+            contains=contains,
+            offset=offset,
+            limit=limit,
+            budget=SITE_OUTPUT_BYTES,
+        )
+
+
+@mcp.tool(
+    name="crawl",
+    title="Read several pages of a site",
+    annotations=_hints(read_only=True, open_world=True),
+)
+async def crawl_site(
+    url: str,
+    max_pages: int = 10,
+    max_depth: int = 2,
+    include_paths: list[str] | None = None,
+    exclude_paths: list[str] | None = None,
+    include_subdomains: bool = False,
+    respect_robots: bool = True,
+    output: str = "markdown",
+    max_chars: int = 2_000,
+    max_seconds: float = 120,
+    *,
+    profile: str = "desktop-chrome",
+    channel: str = "chrome",
+    headless: bool = True,
+    virtual_display: bool = False,
+    profile_mode: str = "native",
+    geoip: bool = False,
+    ctx: Context | None = None,
+) -> dict[str, Any]:
+    """Read several pages of one site, breadth-first, as Markdown by default.
+
+    Starts at ``url`` and follows in-scope links up to max_depth. Each hop
+    obeys robots.txt and the path filters, and the private-network guard
+    applies to every page. Pages are read one at a time. Each page returns
+    ``content`` cut to max_chars, with ``truncated`` set when it was cut. The
+    crawl stops at max_pages, the frontier, max_seconds, a streak of blocked
+    pages, or when the next page would pass 64 KiB of JSON (``stop_reason``
+    ``output_cap``). Failed pages return an ``error`` with a code.
+
+    Each call launches its own browser when virtual_display or headless=False
+    is set, which costs seconds. Headless calls share pooled Chromium. Crawl
+    cookies are not kept after the call.
+
+    Args:
+        url: Start URL, http or https. Private hosts need WEBSKRAP_ALLOW_PRIVATE_NET=1.
+        max_pages: Pages to attempt, 1 to 25; larger values are clamped.
+        max_depth: Most link hops from the start page.
+        include_paths: Crawl only paths under these prefixes.
+        exclude_paths: Skip paths under these prefixes; wins over include.
+        include_subdomains: Also crawl the start host's subdomains.
+        respect_robots: Obey robots.txt rules and Crawl-delay.
+        output: markdown (default), text or html.
+        max_chars: Characters of content per page, 0 to 8,000; larger values are clamped.
+        max_seconds: Deadline for the whole crawl, 1 to 300; larger values are clamped.
+        profile: Bundled profile; profile_mode decides how much pages see.
+        channel: Browser channel, e.g. chrome. Edge and then Chromium are tried.
+        headless: Run headless. Headed is more robust against detection.
+        virtual_display: Run headed on a virtual display instead of headless.
+        profile_mode: native (default), locale or full.
+        geoip: Match the profile's timezone and language to the exit IP.
+        ctx: Server-injected request context; reports progress per page.
+    """
+    with _tool_errors():
+        url = await validate_mcp_url(url)
+        max_pages = int(_bounded(max_pages, name="max_pages", low=1, high=MAX_CRAWL_PAGES))
+        max_chars = int(_bounded(max_chars, name="max_chars", low=0, high=MAX_CRAWL_CHARS))
+        max_seconds = _bounded(max_seconds, name="max_seconds", low=1, high=MAX_SITE_SECONDS)
+        options = {
+            "max_pages": max_pages,
+            "max_depth": max_depth,
+            "include_paths": tuple(include_paths or ()),
+            "exclude_paths": tuple(exclude_paths or ()),
+            "include_subdomains": include_subdomains,
+            "respect_robots": respect_robots,
+            "output": output,
+            "max_seconds": max_seconds,
+        }
+        crawl_options(url, **options)
+        config = _site_config(
+            channel=channel,
+            headless=headless,
+            virtual_display=virtual_display,
+            profile_mode=profile_mode,
+            geoip=geoip,
+        )
+        selected = get_profile(profile)
+
+        async def attempt(resolved: SessionConfig) -> dict[str, Any]:
+            pages: list[dict[str, Any]] = []
+            used = json_size({"pages": [], "stop_reason": "start_off_scope"})
+            stop: str | None = None
+            async with (
+                _site_session(ctx, resolved, selected) as session,
+                session.crawl(url, **options) as crawl,
+            ):
+                async for page in crawl:
+                    shaped = shape_crawl_page(page, max_chars)
+                    size = json_size(shaped) + 2
+                    if used + size > SITE_OUTPUT_BYTES:
+                        stop = "output_cap"
+                        break
+                    used += size
+                    pages.append(shaped)
+                    if ctx is not None:
+                        await ctx.report_progress(len(pages), max_pages)
+                return {"pages": pages, "stop_reason": stop or crawl.stop_reason}
+
+        return await with_channel_fallback(attempt, config, on_retry=_log_channel_retry)
 
 
 @mcp.tool(title="Check WebSkrap readiness", annotations=_hints(read_only=True, idempotent=True))
