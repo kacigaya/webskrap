@@ -34,8 +34,9 @@ from __future__ import annotations
 import asyncio
 import base64
 import json
-from collections.abc import AsyncIterator, Callable, Coroutine
+from collections.abc import AsyncIterator, Awaitable, Callable, Coroutine
 from contextlib import asynccontextmanager, suppress
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
@@ -77,6 +78,19 @@ _WORKER_TYPES = _BROWSER_WORKER_TYPES | {"worker"}
 _BLANK_PAGE = base64.b64encode(b"<!doctype html><title></title>").decode()
 _background: set[asyncio.Task[None]] = set()
 
+#: Requests a page's own script makes; a helper page with a check lets only these through.
+_SCRIPTED_REQUESTS = frozenset({"XHR", "Fetch"})
+#: Judges one request URL: None allows it, otherwise returns a refusal code.
+HopJudge = Callable[[str], Awaitable[str | None]]
+
+
+@dataclass
+class HopGate:
+    """Judges the main-frame document hops of one page; keeps the first refusal."""
+
+    check: HopJudge
+    refusal: str | None = None
+
 
 def _spawn(work: Coroutine[Any, Any, None]) -> None:
     """Run ``work`` as a task, kept referenced until it finishes."""
@@ -90,6 +104,7 @@ async def prepare_page(
     config: SessionConfig,
     profile: BrowserProfile,
     guard: PrivateNetGuard | None = None,
+    hops: HopGate | None = None,
 ) -> None:
     """Apply ``config`` and ``profile`` to a fresh page before it navigates."""
     await page.enable_events()
@@ -100,7 +115,7 @@ async def prepare_page(
     for method, params in commands:
         await page.send(method, params)
     await _prepare_document(page, config)
-    await _route(page, config, guard, page.target_id)
+    await _route(page, config, guard, page.target_id, hops)
     if commands or _routes(config, guard) or _document_switches(config):
         await cdp_dom.start_auto_attach(
             page,
@@ -148,6 +163,16 @@ async def _emulation(
             full_version=full_version,
         )
     return config.emulation_commands(profile, user_agent_metadata=metadata)
+
+
+async def apply_identity(page: CDPPage, config: SessionConfig, profile: BrowserProfile) -> None:
+    """Send the session's emulation (user agent, locale, timezone) to a helper page.
+
+    Only the emulation of :func:`prepare_page` is sent; the page gets no routing,
+    so its requests keep the identity the session's pages present.
+    """
+    for method, params in await _emulation(page.connection, config, profile):
+        await page.send(method, params)
 
 
 async def prepare_browser(
@@ -310,7 +335,8 @@ async def _prepare_document(page: CDPPage, config: SessionConfig) -> None:
         await page.send("Page.addScriptToEvaluateOnNewDocument", {"source": _BLOCK_WORKERS})
 
 
-def _credentials(config: SessionConfig) -> tuple[str, str] | None:
+def proxy_credentials(config: SessionConfig) -> tuple[str, str] | None:
+    """Return the proxy's username and password, or None when it has none."""
     proxy = config.proxy
     if proxy is None or not (proxy.username or proxy.password):
         return None
@@ -321,7 +347,7 @@ def _routes(config: SessionConfig, guard: PrivateNetGuard | None) -> bool:
     """True when :func:`_route` has anything to do for ``config`` and ``guard``."""
     return (
         bool(BLOCKED_TYPES[config.resource_policy])
-        or _credentials(config) is not None
+        or proxy_credentials(config) is not None
         or (guard is not None and guard.pauses_all)
     )
 
@@ -331,15 +357,17 @@ async def _route(
     config: SessionConfig,
     guard: PrivateNetGuard | None = None,
     top: str | None = None,
+    hops: HopGate | None = None,
 ) -> None:
     """Block resource types, answer proxy authentication and judge hosts through ``Fetch``."""
     await intercept(
         page.connection,
         page.session_id,
         blocked=BLOCKED_TYPES[config.resource_policy],
-        credentials=_credentials(config),
+        credentials=proxy_credentials(config),
         guard=guard,
         top=top,
+        hops=hops,
     )
 
 
@@ -351,6 +379,7 @@ async def intercept(
     credentials: tuple[str, str] | None = None,
     guard: PrivateNetGuard | None = None,
     top: str | None = None,
+    hops: HopGate | None = None,
 ) -> None:
     """Fail ``blocked`` resource types, judge hosts and answer proxy authentication.
 
@@ -361,12 +390,13 @@ async def intercept(
     authentication only for requests it intercepts. A guard that pauses all
     requests judges every one; otherwise it judges ``Document`` requests.
     ``top`` is the page's target id: a document whose frame is ``top`` is the
-    main frame, and its non-public hop is recorded on the guard.
+    main frame, and its non-public hop is recorded on the guard. ``hops`` judges
+    the same main-frame documents, and pauses them even without a guard.
 
     Raises:
-        WebSkrapError: ``internal`` when the guard is on and ``Fetch`` refuses.
+        WebSkrapError: ``internal`` when the guard or ``hops`` is on and ``Fetch`` refuses.
     """
-    if not blocked and credentials is None and guard is None:
+    if not blocked and credentials is None and guard is None and hops is None:
         return
 
     def spawn(method: str, params: dict[str, Any]) -> None:
@@ -377,69 +407,109 @@ async def intercept(
         kind = params.get("resourceType")
         if kind in blocked:
             spawn("Fetch.failRequest", {**request, "errorReason": "BlockedByClient"})
-        elif guard is not None and (guard.pauses_all or kind == "Document"):
-            _spawn(_judge(connection, session_id, guard, params, top))
+        elif (guard is not None and (guard.pauses_all or kind == "Document")) or (
+            hops is not None and kind == "Document"
+        ):
+            _spawn(_judge(connection, session_id, guard, hops, params, top))
         else:
             spawn("Fetch.continueRequest", request)
-
-    def on_auth(params: dict[str, Any]) -> None:
-        challenge = params.get("authChallenge", {})
-        if credentials is not None and challenge.get("source") == "Proxy":
-            username, password = credentials
-            answer = {"response": "ProvideCredentials", "username": username, "password": password}
-        else:
-            # A site's own login prompt: never hand it the proxy password.
-            answer = {"response": "Default"}
-        spawn(
-            "Fetch.continueWithAuth",
-            {"requestId": params["requestId"], "authChallengeResponse": answer},
-        )
 
     connection.on("Fetch.requestPaused", on_paused, session_id=session_id)
     params: dict[str, Any]
     if credentials is not None or (guard is not None and guard.pauses_all):
         params = {"patterns": [{"urlPattern": "*"}]}
     else:
-        kinds = (*blocked, "Document") if guard is not None else blocked
+        kinds = (*blocked, "Document") if guard is not None or hops is not None else blocked
         params = {"patterns": [{"urlPattern": "*", "resourceType": kind} for kind in kinds]}
     if credentials is not None:
-        connection.on("Fetch.authRequired", on_auth, session_id=session_id)
+        connection.on(
+            "Fetch.authRequired",
+            lambda params: _answer_auth(connection, session_id, credentials, params),
+            session_id=session_id,
+        )
         params["handleAuthRequests"] = True
     try:
         await connection.send("Fetch.enable", params, session_id=session_id)
     except WebSkrapError as exc:
-        if guard is None:
+        if guard is None and hops is None:
             raise
-        msg = "private network guard could not start"
+        msg = (
+            "private network guard could not start"
+            if guard is not None
+            else "navigation check could not start"
+        )
         raise WebSkrapError(msg, code=ErrorCode.INTERNAL) from exc
+
+
+def _answer_auth(
+    connection: CDPConnection,
+    session_id: str | None,
+    credentials: tuple[str, str] | None,
+    params: dict[str, Any],
+) -> None:
+    challenge = params.get("authChallenge", {})
+    if credentials is not None and challenge.get("source") == "Proxy":
+        username, password = credentials
+        answer = {"response": "ProvideCredentials", "username": username, "password": password}
+    else:
+        answer = {"response": "Default"}
+    _spawn(
+        _send_quietly(
+            connection,
+            session_id,
+            "Fetch.continueWithAuth",
+            {"requestId": params["requestId"], "authChallengeResponse": answer},
+        )
+    )
 
 
 async def _judge(
     connection: CDPConnection,
     session_id: str | None,
-    guard: PrivateNetGuard,
+    guard: PrivateNetGuard | None,
+    hops: HopGate | None,
     params: dict[str, Any],
     top: str | None,
 ) -> None:
     """Continue or fail one paused request, exactly once."""
     request = {"requestId": params["requestId"]}
+    url = params.get("request", {}).get("url", "")
     failure = {**request, "errorReason": "AddressUnreachable"}
+    main_document = params.get("resourceType") == "Document" and params.get("frameId") == top
+    record: str | None = None
     if session_id is None:
         record = params.get("frameId")
-    else:
-        main_document = params.get("resourceType") == "Document" and params.get("frameId") == top
-        record = top if main_document else None
+    elif main_document:
+        record = top
     try:
-        allowed = await guard.allows(params.get("request", {}).get("url", ""), record)
+        if guard is not None and not await _guard_allows(guard, url, record):
+            await _send_quietly(connection, session_id, "Fetch.failRequest", failure)
+            return
+        if hops is not None and main_document:
+            refusal = await _judged(hops.check, url)
+            if refusal is not None:
+                hops.refusal = hops.refusal or refusal
+                blocked = {**request, "errorReason": "BlockedByClient"}
+                await _send_quietly(connection, session_id, "Fetch.failRequest", blocked)
+                return
     except asyncio.CancelledError:
         await asyncio.shield(_send_quietly(connection, session_id, "Fetch.failRequest", failure))
         raise
+    await _send_quietly(connection, session_id, "Fetch.continueRequest", request)
+
+
+async def _guard_allows(guard: PrivateNetGuard, url: str, record: str | None) -> bool:
+    try:
+        return await guard.allows(url, record)
     except Exception:  # noqa: BLE001 - a request that cannot be judged fails closed
-        allowed = False
-    if allowed:
-        await _send_quietly(connection, session_id, "Fetch.continueRequest", request)
-    else:
-        await _send_quietly(connection, session_id, "Fetch.failRequest", failure)
+        return False
+
+
+async def _judged(check: HopJudge, url: str) -> str | None:
+    try:
+        return await check(url)
+    except Exception:  # noqa: BLE001 - a request that cannot be judged fails closed
+        return "internal"
 
 
 async def _send_quietly(
@@ -566,22 +636,59 @@ async def apply_storage_state(browser: CDPBrowser, state: Path | dict[str, Any])
 
 
 @asynccontextmanager
-async def served_page(browser: CDPBrowser, url: str) -> AsyncIterator[CDPPage]:
+async def served_page(
+    browser: CDPBrowser,
+    url: str,
+    *,
+    context_id: str | None = None,
+    check: HopJudge | None = None,
+    credentials: tuple[str, str] | None = None,
+    prepare: Callable[[CDPPage], Awaitable[None]] | None = None,
+) -> AsyncIterator[CDPPage]:
     """Open a throwaway page at ``url`` with a blank document served from here.
 
-    Nothing is fetched, so no request leaves the browser, yet the page has
-    ``url``'s origin: an https URL is a secure context. The page closes on
-    exit.
+    The page has ``url``'s origin: an https URL is a secure context. Without
+    ``check``, every paused request is answered with the blank document, so
+    nothing leaves the browser. With ``check``, only the page's own document is
+    answered; every other paused request goes to ``check``, which fails a refused
+    one. ``credentials`` answer the proxy's challenges only, as in
+    :func:`intercept`. ``prepare`` runs before navigation. The page is opened in
+    ``context_id`` when given, and closes on exit.
     """
-    page = await browser.new_page()
+    page = await browser.new_page(context_id=context_id)
     try:
+        served = False
 
-        def serve_blank(params: dict[str, Any]) -> None:
-            reply = {"requestId": params["requestId"], "responseCode": 200, "body": _BLANK_PAGE}
-            _spawn(_send_quietly(page.connection, page.session_id, "Fetch.fulfillRequest", reply))
+        def on_paused(params: dict[str, Any]) -> None:
+            nonlocal served
+            kind = params.get("resourceType")
+            is_document = kind == "Document" and params.get("frameId") == page.target_id
+            if check is None or (is_document and not served):
+                served = True
+                reply = {"requestId": params["requestId"], "responseCode": 200, "body": _BLANK_PAGE}
+                _spawn(
+                    _send_quietly(page.connection, page.session_id, "Fetch.fulfillRequest", reply)
+                )
+            elif kind in _SCRIPTED_REQUESTS:
+                _spawn(_check_request(page.connection, page.session_id, check, params))
+            else:
+                refused = {"requestId": params["requestId"], "errorReason": "BlockedByClient"}
+                _spawn(
+                    _send_quietly(page.connection, page.session_id, "Fetch.failRequest", refused)
+                )
 
-        page.connection.on("Fetch.requestPaused", serve_blank, session_id=page.session_id)
-        await page.send("Fetch.enable", {"patterns": [{"urlPattern": "*"}]})
+        page.connection.on("Fetch.requestPaused", on_paused, session_id=page.session_id)
+        enable: dict[str, Any] = {"patterns": [{"urlPattern": "*"}]}
+        if credentials is not None:
+            page.connection.on(
+                "Fetch.authRequired",
+                lambda params: _answer_auth(page.connection, page.session_id, credentials, params),
+                session_id=page.session_id,
+            )
+            enable["handleAuthRequests"] = True
+        await page.send("Fetch.enable", enable)
+        if prepare is not None:
+            await prepare(page)
         await page.goto(url, wait_until="load", timeout_s=30)
         yield page
     finally:
@@ -589,4 +696,20 @@ async def served_page(browser: CDPBrowser, url: str) -> AsyncIterator[CDPPage]:
             browser.popups.forget(page.target_id)
         await browser.connection.send(
             "Target.closeTarget", {"targetId": page.target_id}, timeout_s=5
+        )
+
+
+async def _check_request(
+    connection: CDPConnection, session_id: str | None, check: HopJudge, params: dict[str, Any]
+) -> None:
+    request = {"requestId": params["requestId"]}
+    refusal = await _judged(check, params.get("request", {}).get("url", ""))
+    if refusal is None:
+        await _send_quietly(connection, session_id, "Fetch.continueRequest", request)
+    else:
+        await _send_quietly(
+            connection,
+            session_id,
+            "Fetch.failRequest",
+            {**request, "errorReason": "BlockedByClient"},
         )

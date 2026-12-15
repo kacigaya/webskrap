@@ -528,6 +528,83 @@ def search_command(
             console.print(f"   {escape(hit.snippet)}")
 
 
+@app.command("map")
+def map_command(
+    url: Annotated[str, typer.Argument(help="Start URL, http or https.")],
+    limit: Annotated[
+        int,
+        typer.Option("--limit", "-n", min=1, help="Most URLs to return."),
+    ] = 5000,
+    include_subdomains: Annotated[
+        bool,
+        typer.Option("--include-subdomains", help="Also list URLs on subdomains of the host."),
+    ] = False,
+    no_sitemap: Annotated[
+        bool,
+        typer.Option("--no-sitemap", help="Do not read robots.txt sitemaps."),
+    ] = False,
+    no_page_links: Annotated[
+        bool,
+        typer.Option("--no-page-links", help="Do not list the start page's links."),
+    ] = False,
+    max_seconds: Annotated[
+        float | None,
+        typer.Option("--max-seconds", help="Stop discovery after this many seconds."),
+    ] = None,
+    profile: ProfileOption = "desktop-chrome",
+    channel: ChannelOption = "chrome",
+    timeout_ms: Annotated[
+        float,
+        typer.Option("--timeout-ms", min=1, help="Timeout for each page load and robots read."),
+    ] = 30_000,
+    no_sandbox: NoSandboxOption = False,
+    virtual_display: VirtualDisplayOption = False,
+    geoip: GeoipOption = False,
+) -> None:
+    """List a site's URLs from robots.txt, its sitemaps and the start page's links.
+
+    Prints one JSON object: the entries in discovery order, ``truncated``, and
+    ``stop_reason`` when a cap or the deadline ended discovery. Downloads are
+    refused in the browser this command starts.
+    """
+    selected_profile = get_profile(profile)
+    config = _session_config(
+        channel=channel,
+        no_sandbox=no_sandbox,
+        user_data_dir=None,
+        timeout_ms=timeout_ms,
+        resource_policy=ResourcePolicy.AUTO,
+        decline_cookies=True,
+        decline_cookies_timeout_ms=2_000,
+        profile_mode="native",
+        reduce_fingerprint_surface=False,
+        mask_headless_user_agent=False,
+        virtual_display=virtual_display,
+        gpu=GpuBackend.AUTO,
+        fake_media_devices=False,
+        launch_args=[],
+        webrtc_ip_handling_policy=None,
+        geoip=geoip,
+    )
+    result = asyncio.run(
+        _run_command(
+            lambda client, resolved: client.map(
+                url,
+                config=resolved,
+                profile=selected_profile,
+                limit=limit,
+                include_subdomains=include_subdomains,
+                sitemap=not no_sitemap,
+                page_links=not no_page_links,
+                max_seconds=max_seconds,
+            ),
+            config,
+            "json",
+        )
+    )
+    print_json(result.model_dump(mode="json"))
+
+
 def _session_config(
     *,
     channel: str | None,

@@ -91,6 +91,21 @@ A `blocked` failure (exit 11) means the engine served a bot challenge instead of
 results. Switch engine, reuse `--user-data-dir`, or change the exit IP. Nothing
 is retried.
 
+## Map a site
+
+```bash
+webskrap map https://example.com --limit 200
+webskrap map https://example.com --no-page-links --max-seconds 30
+```
+
+`map` lists a site's URLs without loading every page. It reads `robots.txt`,
+then the sitemaps it names (or `/sitemap.xml`, then `/sitemap_index.xml`), then
+loads the start page once for its links. It prints one JSON object: `entries`
+(each with `url`, `source` and `lastmod`), `total`, `truncated` and
+`stop_reason`. `--no-sitemap` and `--no-page-links` skip one source. Entries
+that robots.txt disallows are still listed. `map` refuses downloads in the
+browser it starts.
+
 ## Text and stdout
 
 Print the fetched content to stdout:

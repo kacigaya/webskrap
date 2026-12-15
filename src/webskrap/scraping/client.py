@@ -37,7 +37,7 @@ from webskrap.errors import (
     ErrorCode,
     WebSkrapError,
 )
-from webskrap.scraping.results import FetchResult, SearchResult
+from webskrap.scraping.results import FetchResult, MapResult, SearchResult
 from webskrap.scraping.session import WebSkrapSession
 from webskrap.security.urls import validate_url
 
@@ -310,6 +310,52 @@ class WebSkrapClient:
         async with self._temporary_session("single", config=config, profile=profile) as session:
             return await session.search(
                 query, engine=engine, max_results=max_results, timeout_ms=timeout_ms
+            )
+
+    async def map(
+        self,
+        url: str,
+        *,
+        limit: int = 5000,
+        include_subdomains: bool = False,
+        sitemap: bool = True,
+        page_links: bool = True,
+        max_seconds: float | None = None,
+        config: SessionConfig | None = None,
+        profile: str | BrowserProfile | None = None,
+    ) -> MapResult:
+        """List a site's URLs in a throwaway session; see :meth:`WebSkrapSession.map`.
+
+        Downloads are refused in the throwaway session, so a link that serves a
+        file saves nothing. A caller-owned session keeps its own download setting.
+
+        Args:
+            url: Start URL, http or https.
+            limit: Most entries to return.
+            include_subdomains: Also keep hosts under the start host.
+            sitemap: Read the site's sitemaps.
+            page_links: Load the start page and list its links.
+            max_seconds: Deadline over every read; see :meth:`WebSkrapSession.map`.
+            config: Session config; defaults to ``default_config``.
+            profile: Profile name, :class:`~webskrap.config.profile.BrowserProfile`, or
+                None for the default.
+
+        Returns:
+            A :class:`~webskrap.scraping.results.MapResult`.
+
+        Raises:
+            WebSkrapError: If the client is closing, the browser cannot start, or
+                the URL or ``limit`` is unusable.
+        """
+        async with self._temporary_session("map", config=config, profile=profile) as session:
+            await session._deny_downloads()
+            return await session.map(
+                url,
+                limit=limit,
+                include_subdomains=include_subdomains,
+                sitemap=sitemap,
+                page_links=page_links,
+                max_seconds=max_seconds,
             )
 
     async def session(
