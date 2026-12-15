@@ -40,6 +40,8 @@ class ErrorCode(StrEnum):
     PATH_REJECTED = "path_rejected"
     #: The site answered with a bot challenge, CAPTCHA or block page instead of content.
     BLOCKED = "blocked"
+    #: A navigation hop reached a private or local address, which MCP tools refuse.
+    PRIVATE_NETWORK = "private_network"
     #: Anything not yet classified.
     INTERNAL = "internal"
 
@@ -83,6 +85,10 @@ RECOVERY_HINTS: dict[ErrorCode, str] = {
         "engine or exit IP (proxy), virtual_display=True, a persistent user_data_dir, or "
         "headed mode. WebSkrap only clicks Cloudflare's Turnstile checkbox by itself."
     ),
+    ErrorCode.PRIVATE_NETWORK: (
+        "The page redirected or navigated to a private or local address, which MCP tools "
+        "block. Use a public URL, or set WEBSKRAP_ALLOW_PRIVATE_NET=1 on the server to allow it."
+    ),
     ErrorCode.INTERNAL: "Unexpected failure. Re-run with `webskrap doctor` to check the install.",
 }
 
@@ -101,6 +107,7 @@ EXIT_CODES: dict[ErrorCode, int] = {
     ErrorCode.STALE_REF: 9,
     ErrorCode.PATH_REJECTED: 10,
     ErrorCode.BLOCKED: 11,
+    ErrorCode.PRIVATE_NETWORK: 12,
 }
 
 # Lowercased substrings that identify a failure whose raise site did not set a

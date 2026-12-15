@@ -20,6 +20,12 @@ history, so they summarize each release rather than list every change.
   `search` `geoip`) sets the profile's timezone and language from the exit IP.
   WebSkrap looks the IP up at `ipinfo.io` through the session's `http://` proxy
   before launch. It implies `profile_mode="locale"`.
+- MCP `fetch`, `stealth_fetch` and `search` refuse navigations, redirects and
+  page requests to private or local hosts. The guard resolves names itself and
+  fails closed. A blocked main-frame hop raises the new `private_network` error
+  (exit status 12). `WEBSKRAP_ALLOW_PRIVATE_NET=1` turns it off. The Python API
+  and CLI leave it off (`SessionConfig.private_net_guard`). `browser_*` sessions
+  still check only the URL they open.
 
 ### Changed
 
@@ -29,6 +35,9 @@ history, so they summarize each release rather than list every change.
   keep cookies and logins. `close --delete-data` deletes a kept profile, and
   `close --keep-data` (MCP `delete_data=false`) keeps any profile for one close.
   `browser list` and `open` report `keep_data`.
+
+- `validate_mcp_url` rejects a host that does not resolve with `navigation`
+  instead of passing it to the browser. `browser_*` tools are affected too.
 
 ### Fixed
 
