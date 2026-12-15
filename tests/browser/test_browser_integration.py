@@ -646,8 +646,10 @@ async def test_mcp_fetch_writes_no_attachment_download(
     )
     async with WebSkrapClient(default_config=control_config) as client:
         session = await client.session("control")
-        with pytest.raises(WebSkrapError):
+        requests = BrowserHandler.attachment_requests
+        with pytest.raises(WebSkrapError, match="ERR_ABORTED"):
             await session.fetch(f"{test_server}/attachment")
+        assert BrowserHandler.attachment_requests == requests + 1
         assert await _wait_for_file(control_dir)
 
     mcp_dir = _redirect_downloads(monkeypatch, tmp_path, "mcp")
@@ -659,8 +661,10 @@ async def test_mcp_fetch_writes_no_attachment_download(
     runtime = FetchRuntime()
     try:
         async with runtime.use(name, config, get_profile(None)) as session:
-            with pytest.raises(WebSkrapError):
+            requests = BrowserHandler.attachment_requests
+            with pytest.raises(WebSkrapError, match="ERR_ABORTED"):
                 await session.fetch(f"{test_server}/attachment")
+            assert BrowserHandler.attachment_requests == requests + 1
             await asyncio.sleep(3)
         assert list(mcp_dir.iterdir()) == []
     finally:
