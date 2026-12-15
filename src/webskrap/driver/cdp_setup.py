@@ -46,6 +46,7 @@ from webskrap.config.user_agent import user_agent_metadata
 from webskrap.driver import cdp_dom
 from webskrap.driver.cdp import CDPConnection, CDPError, CDPPage
 from webskrap.driver.launch import CDPBrowser
+from webskrap.driver.popups import PopupGate
 from webskrap.driver.private_net import PrivateNetGuard
 from webskrap.errors import ErrorCode, WebSkrapError
 
@@ -162,18 +163,34 @@ async def prepare_browser(
     """
     connection = browser.connection
     commands = await _emulation(connection, config, profile)
-    if not commands and not _routes(config, guard):
+    if not commands and not _routes(config, guard) and guard is None:
         return
     timeout_s = config.default_timeout_ms / 1000
     handler = _on_attached(connection, timeout_s, config, commands, guard, browser_level=True)
-    connection.on("Target.attachedToTarget", handler, session_id=None)
+    filters = [{"type": "shared_worker"}, {"type": "service_worker"}]
+    gate = None
+    if guard is not None:
+        gate = browser.popups = PopupGate(connection)
+        for info in (await connection.send("Target.getTargets"))["targetInfos"]:
+            if info.get("type") == "page":
+                gate.adopt(str(info["targetId"]))
+        filters.append({"type": "page"})
+        await intercept(connection, None, guard=guard)
+
+    def dispatch(params: dict[str, Any]) -> None:
+        if gate is not None and params.get("targetInfo", {}).get("type") == "page":
+            gate.attached(params)
+        else:
+            handler(params)
+
+    connection.on("Target.attachedToTarget", dispatch, session_id=None)
     await connection.send(
         "Target.setAutoAttach",
         {
             "autoAttach": True,
             "waitForDebuggerOnStart": True,
             "flatten": True,
-            "filter": [{"type": "shared_worker"}, {"type": "service_worker"}, {"exclude": True}],
+            "filter": [*filters, {"exclude": True}],
         },
     )
 
@@ -406,16 +423,22 @@ async def _judge(
 ) -> None:
     """Continue or fail one paused request, exactly once."""
     request = {"requestId": params["requestId"]}
-    main_document = params.get("resourceType") == "Document" and params.get("frameId") == top
-    record = top if main_document else None
+    failure = {**request, "errorReason": "AddressUnreachable"}
+    if session_id is None:
+        record = params.get("frameId")
+    else:
+        main_document = params.get("resourceType") == "Document" and params.get("frameId") == top
+        record = top if main_document else None
     try:
         allowed = await guard.allows(params.get("request", {}).get("url", ""), record)
+    except asyncio.CancelledError:
+        await asyncio.shield(_send_quietly(connection, session_id, "Fetch.failRequest", failure))
+        raise
     except Exception:  # noqa: BLE001 - a request that cannot be judged fails closed
         allowed = False
     if allowed:
         await _send_quietly(connection, session_id, "Fetch.continueRequest", request)
     else:
-        failure = {**request, "errorReason": "AddressUnreachable"}
         await _send_quietly(connection, session_id, "Fetch.failRequest", failure)
 
 
@@ -562,6 +585,8 @@ async def served_page(browser: CDPBrowser, url: str) -> AsyncIterator[CDPPage]:
         await page.goto(url, wait_until="load", timeout_s=30)
         yield page
     finally:
+        if browser.popups is not None:
+            browser.popups.forget(page.target_id)
         await browser.connection.send(
             "Target.closeTarget", {"targetId": page.target_id}, timeout_s=5
         )

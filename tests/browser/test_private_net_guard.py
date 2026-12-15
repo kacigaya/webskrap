@@ -52,9 +52,23 @@ def _running(handler: type[BaseHTTPRequestHandler]) -> Iterator[ThreadingHTTPSer
         server.server_close()
 
 
-def _site(port: int) -> type[_Quiet]:
+POPUP_PAGE = """<html><title>Popups</title><body>
+<button id="open" onclick="window.open('{private}')">open</button>
+<a id="link" href="{private}" target="_blank">link</a>
+<button id="noopener" onclick="window.open('{private}', '_blank', 'noopener')">noopener</button>
+</body></html>"""
+
+
+def _site(port: int, private_port: int) -> type[_Quiet]:
     private_target = f"http://127.0.0.1:{port}/"
+    private_hit = f"http://127.0.0.1:{private_port}/hit"
     pages = {
+        "/late": (
+            b"<html><title>Late</title><body>Late page<script>setTimeout(() => {"
+            + f"location.href = '{private_hit}';".encode()
+            + b"}, 300);</script></body></html>"
+        ),
+        "/popup": POPUP_PAGE.format(private=private_hit).encode(),
         "/": b"<html><title>Guard</title><body>Guard page</body></html>",
         "/script": (
             b"<html><body>script<script>location.href = "
@@ -95,9 +109,22 @@ class _Secret(_Quiet):
 
 
 @pytest.fixture()
-def site() -> Iterator[int]:
-    with _running(_site(0)) as server:
-        server.RequestHandlerClass = _site(server.server_port)
+def private_host() -> Iterator[tuple[int, list[str]]]:
+    hits: list[str] = []
+
+    class Private(_Quiet):
+        def do_GET(self) -> None:
+            hits.append(self.path)
+            self.reply(b"<html><title>Private</title><body>Private</body></html>")
+
+    with _running(Private) as server:
+        yield server.server_port, hits
+
+
+@pytest.fixture()
+def site(private_host: tuple[int, list[str]]) -> Iterator[int]:
+    with _running(_site(0, private_host[0])) as server:
+        server.RequestHandlerClass = _site(server.server_port, private_host[0])
         yield server.server_port
 
 
@@ -310,3 +337,99 @@ async def test_public_page_cannot_read_a_loopback_endpoint_through_cors(
             title = await _title_after_script(session, f"http://127.0.0.1:{page.server_port}/")
 
     assert title == expected
+
+
+@pytest.mark.asyncio
+async def test_private_hop_during_a_ready_selector_wait_is_reported_as_private_network(
+    site: int,
+    guard_dns: None,
+    isolation: None,
+    sandbox_supported: bool,
+    private_host: tuple[int, list[str]],
+) -> None:
+    async with WebSkrapClient(default_config=_guarded(site, sandbox_supported)) as client:
+        with pytest.raises(WebSkrapError) as caught:
+            await client.fetch(
+                f"http://{GUARD_HOST}/late", ready_selector="#never", timeout_ms=1500
+            )
+
+    assert caught.value.code is ErrorCode.PRIVATE_NETWORK
+    assert isinstance(caught.value.__cause__, WebSkrapError)
+    assert caught.value.__cause__.code is ErrorCode.TIMEOUT
+    assert private_host[1] == []
+
+
+async def _click(page: Any, selector: str) -> None:
+    x, y = await page.evaluate(
+        f"(() => {{ const r = document.querySelector('{selector}').getBoundingClientRect();"
+        " return [r.x + r.width / 2, r.y + r.height / 2]; })()"
+    )
+    for kind in ("mousePressed", "mouseReleased"):
+        await page.send(
+            "Input.dispatchMouseEvent",
+            {"type": kind, "x": x, "y": y, "button": "left", "clickCount": 1},
+        )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("button", ["open", "link", "noopener"])
+@pytest.mark.parametrize("guarded", [True, False], ids=["guard", "control-without-guard"])
+async def test_popups_never_reach_private_hosts(
+    site: int,
+    guard_dns: None,
+    isolation: None,
+    private_host: tuple[int, list[str]],
+    button: str,
+    guarded: bool,
+    sandbox_supported: bool,
+) -> None:
+    port, hits = private_host
+    config = _guarded(site, sandbox_supported, private_net_guard=guarded)
+
+    async with WebSkrapClient(default_config=config) as client:
+        session = await client.session(f"popup-{button}-{guarded}", config=config)
+        page = await session.new_page()
+        try:
+            await page.goto(f"http://{GUARD_HOST}/popup", wait_until="load", timeout_s=30)
+            await _click(page, f"#{button}")
+            for _ in range(50 if not guarded else 20):
+                if hits:
+                    break
+                await asyncio.sleep(0.1)
+            targets = (await session.browser.connection.send("Target.getTargets"))["targetInfos"]
+        finally:
+            await session.close_page(page)
+
+    private_pages = [
+        target
+        for target in targets
+        if target["type"] == "page" and target["url"].startswith(f"http://127.0.0.1:{port}")
+    ]
+    if guarded:
+        assert hits == []
+        assert private_pages == []
+    else:
+        assert hits, "control: without the guard the popup must reach the private host"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("path", ["pooled", "dedicated"])
+async def test_guard_with_popup_gate_keeps_ordinary_fetches_working(
+    site: int,
+    guard_dns: None,
+    isolation: None,
+    private_host: tuple[int, list[str]],
+    path: str,
+    sandbox_supported: bool,
+) -> None:
+    config = _guarded(site, sandbox_supported)
+
+    async with WebSkrapClient(default_config=config) as client:
+        if path == "pooled":
+            result = await client.fetch(f"http://{GUARD_HOST}/")
+        else:
+            session = await client.session(f"dedicated-{path}", config=config)
+            result = await session.fetch(f"http://{GUARD_HOST}/")
+
+    assert "Guard page" in result.text
+    assert private_host[1] == []

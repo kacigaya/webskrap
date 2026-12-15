@@ -14,6 +14,7 @@ from webskrap.config.models import SessionConfig
 from webskrap.config.profiles import get_profile
 from webskrap.driver import cdp_setup, private_net
 from webskrap.driver.cdp import CDPConnection, CDPError, CDPPage
+from webskrap.driver.popups import PopupGate
 from webskrap.driver.private_net import Isolation, PrivateNetGuard, isolation_for
 from webskrap.errors import ErrorCode, WebSkrapError
 
@@ -33,6 +34,10 @@ PAUSE = Isolation.PAUSE_ALL
         pytest.param("chromium", False, False, "Chrome/158.0.1.2", PAUSE, id="headed-real-display"),
         pytest.param("chromium", True, False, "", PAUSE, id="unreadable-version"),
         pytest.param("chromium", True, False, "Chrome/abc.1", PAUSE, id="non-numeric-major"),
+        pytest.param("chrome", True, False, "Edg/158.0.1.2", PAUSE, id="unexpected-product"),
+        pytest.param(
+            "chromium", True, False, "HeadlessChrome/158.0.1.2", LNA, id="headless-product"
+        ),
         pytest.param(None, True, False, "Chrome/158.0.1.2", PAUSE, id="default-channel"),
     ],
 )
@@ -430,3 +435,58 @@ async def test_refused_auto_attach_fails_page_setup_before_navigation() -> None:
     methods = [call.args[0] for call in connection.send.call_args_list]
     assert "Fetch.enable" in methods
     assert "Page.navigate" not in methods
+
+
+async def test_cancelled_judgement_still_gets_one_failed_decision() -> None:
+    guard = PrivateNetGuard(PAUSE)
+    never = asyncio.Event()
+
+    async def stalled(*_args: object) -> bool:
+        await never.wait()
+        return True
+
+    guard.allows = stalled  # type: ignore[method-assign]
+    connection = MagicMock(spec=CDPConnection)
+    connection.send = AsyncMock(return_value={})
+    params = {"requestId": "r7", "resourceType": "Script", "frameId": "PAGE", "request": {}}
+
+    task = asyncio.create_task(cdp_setup._judge(connection, "SESSION", guard, params, "PAGE"))
+    await asyncio.sleep(0)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+
+    assert _decisions(connection) == [
+        ("Fetch.failRequest", {"requestId": "r7", "errorReason": "AddressUnreachable"})
+    ]
+
+
+async def test_popup_gate_resumes_own_pages_and_closes_others() -> None:
+    connection = MagicMock(spec=CDPConnection)
+    connection.send = AsyncMock(return_value={})
+    gate = PopupGate(connection)
+
+    def attached(target: str, session: str, opener: str | None = None) -> dict[str, object]:
+        return {
+            "sessionId": session,
+            "targetInfo": {"targetId": target, "type": "page", "openerId": opener},
+        }
+
+    gate.creating()
+    gate.attached(attached("early", "S-early"))
+    gate.created("early")
+    gate.attached(attached("late", "S-late"))
+    gate.created("late")
+    gate.finished()
+    gate.attached(attached("popup", "S-popup", opener="early"))
+    gate.attached(attached("stray", "S-stray"))
+    await asyncio.gather(*list(gate._tasks))
+
+    sent = [
+        (call.args[0], call.kwargs.get("session_id"), call.args[1])
+        for call in connection.send.call_args_list
+    ]
+    assert ("Runtime.runIfWaitingForDebugger", "S-early", {}) in sent
+    assert ("Runtime.runIfWaitingForDebugger", "S-late", {}) in sent
+    closed = [params["targetId"] for method, _, params in sent if method == "Target.closeTarget"]
+    assert closed == ["popup", "stray"]
