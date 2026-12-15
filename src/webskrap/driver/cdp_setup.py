@@ -21,6 +21,9 @@ override arrives. ``mask_headless_user_agent`` sets the user agent for the
 whole browser. Workers also keep their native ``navigator.platform``.
 Desktop full profiles resize the browser window to fit the requested viewport.
 
+The private-network guard (:mod:`webskrap.driver.private_net`) judges hosts
+through the same ``Fetch`` routing.
+
 Proxy credentials are answered only to challenges whose source is the proxy.
 A website asking for HTTP authentication gets the browser's default answer,
 so the proxy password never reaches a site.
@@ -43,6 +46,7 @@ from webskrap.config.user_agent import user_agent_metadata
 from webskrap.driver import cdp_dom
 from webskrap.driver.cdp import CDPConnection, CDPError, CDPPage
 from webskrap.driver.launch import CDPBrowser
+from webskrap.driver.private_net import PrivateNetGuard
 from webskrap.errors import ErrorCode, WebSkrapError
 
 #: CDP resource types each policy blocks.
@@ -80,7 +84,12 @@ def _spawn(work: Coroutine[Any, Any, None]) -> None:
     task.add_done_callback(_background.discard)
 
 
-async def prepare_page(page: CDPPage, config: SessionConfig, profile: BrowserProfile) -> None:
+async def prepare_page(
+    page: CDPPage,
+    config: SessionConfig,
+    profile: BrowserProfile,
+    guard: PrivateNetGuard | None = None,
+) -> None:
     """Apply ``config`` and ``profile`` to a fresh page before it navigates."""
     await page.enable_events()
     page.default_timeout_s = config.default_timeout_ms / 1000
@@ -90,10 +99,11 @@ async def prepare_page(page: CDPPage, config: SessionConfig, profile: BrowserPro
     for method, params in commands:
         await page.send(method, params)
     await _prepare_document(page, config)
-    await _route(page, config)
-    if commands or _routes(config) or _document_switches(config):
+    await _route(page, config, guard, page.target_id)
+    if commands or _routes(config, guard) or _document_switches(config):
         await cdp_dom.start_auto_attach(
-            page, _on_attached(page.connection, page.default_timeout_s, config, commands)
+            page,
+            _on_attached(page.connection, page.default_timeout_s, config, commands, guard),
         )
 
 
@@ -140,7 +150,10 @@ async def _emulation(
 
 
 async def prepare_browser(
-    browser: CDPBrowser, config: SessionConfig, profile: BrowserProfile
+    browser: CDPBrowser,
+    config: SessionConfig,
+    profile: BrowserProfile,
+    guard: PrivateNetGuard | None = None,
 ) -> None:
     """Give shared and service workers the session's identity and routing.
 
@@ -149,10 +162,10 @@ async def prepare_browser(
     """
     connection = browser.connection
     commands = await _emulation(connection, config, profile)
-    if not commands and not _routes(config):
+    if not commands and not _routes(config, guard):
         return
     timeout_s = config.default_timeout_ms / 1000
-    handler = _on_attached(connection, timeout_s, config, commands, browser_level=True)
+    handler = _on_attached(connection, timeout_s, config, commands, guard, browser_level=True)
     connection.on("Target.attachedToTarget", handler, session_id=None)
     await connection.send(
         "Target.setAutoAttach",
@@ -170,6 +183,7 @@ def _on_attached(
     timeout_s: float,
     config: SessionConfig,
     commands: list[tuple[str, dict[str, Any]]],
+    guard: PrivateNetGuard | None = None,
     *,
     browser_level: bool = False,
 ) -> Callable[[dict[str, Any]], None]:
@@ -190,7 +204,7 @@ def _on_attached(
         if kind in _BROWSER_WORKER_TYPES and not browser_level:
             _spawn(_resume(child))
         else:
-            _spawn(_prepare_target(child, kind, config, commands))
+            _spawn(_prepare_target(child, kind, config, commands, guard))
 
     return attached
 
@@ -200,29 +214,62 @@ async def _prepare_target(
     kind: str | None,
     config: SessionConfig,
     commands: list[tuple[str, dict[str, Any]]],
+    guard: PrivateNetGuard | None,
 ) -> None:
     """Set up one attached iframe or worker, then let it run.
 
     The target waits until ``Runtime.runIfWaitingForDebugger``, which is sent
     even when setup fails, so a target that closed early never hangs a page.
+    With the guard on, a target whose routing fails is closed instead: it must
+    never run unrouted.
     """
+    closed = False
     try:
-        # Routing first: a refused override must not let blocked types through.
-        with suppress(WebSkrapError):
-            if kind == "iframe":
-                await _prepare_document(child, config)
-                await _route(child, config)
-                handler = _on_attached(child.connection, child.default_timeout_s, config, commands)
-                await cdp_dom.start_auto_attach(child, handler)
-            elif kind in _BROWSER_WORKER_TYPES:
-                await _route(child, config)
+        try:
+            await _route_target(child, kind, config, commands, guard)
+        except WebSkrapError:
+            if config.private_net_guard:
+                closed = True
+                await _close_target(child)
+                return
         with suppress(WebSkrapError):
             skipped = _NOT_ON_WORKERS if kind in _WORKER_TYPES else _TOP_LEVEL_ONLY
             for method, params in commands:
                 if method not in skipped:
                     await child.send(method, params)
     finally:
-        await _resume(child)
+        if not closed:
+            await _resume(child)
+
+
+async def _route_target(
+    child: CDPPage,
+    kind: str | None,
+    config: SessionConfig,
+    commands: list[tuple[str, dict[str, Any]]],
+    guard: PrivateNetGuard | None,
+) -> None:
+    """Route an attached iframe or worker; a frame also gets its own auto-attach.
+
+    Outcome A guards only pages, so a target gets the guard only when it pauses
+    every request.
+    """
+    target_guard = guard if guard is not None and guard.pauses_all else None
+    if kind == "iframe":
+        # Routing first: a refused override must not let blocked types through.
+        await _prepare_document(child, config)
+        await _route(child, config, target_guard)
+        handler = _on_attached(child.connection, child.default_timeout_s, config, commands, guard)
+        await cdp_dom.start_auto_attach(child, handler)
+    elif kind in _BROWSER_WORKER_TYPES:
+        await _route(child, config, target_guard)
+
+
+async def _close_target(child: CDPPage) -> None:
+    with suppress(WebSkrapError):
+        await child.connection.send(
+            "Target.closeTarget", {"targetId": child.target_id}, timeout_s=5
+        )
 
 
 async def _resume(child: CDPPage) -> None:
@@ -253,18 +300,29 @@ def _credentials(config: SessionConfig) -> tuple[str, str] | None:
     return proxy.username or "", proxy.password or ""
 
 
-def _routes(config: SessionConfig) -> bool:
-    """True when :func:`_route` has anything to do for ``config``."""
-    return bool(BLOCKED_TYPES[config.resource_policy]) or _credentials(config) is not None
+def _routes(config: SessionConfig, guard: PrivateNetGuard | None) -> bool:
+    """True when :func:`_route` has anything to do for ``config`` and ``guard``."""
+    return (
+        bool(BLOCKED_TYPES[config.resource_policy])
+        or _credentials(config) is not None
+        or (guard is not None and guard.pauses_all)
+    )
 
 
-async def _route(page: CDPPage, config: SessionConfig) -> None:
-    """Block resource types and answer proxy authentication through ``Fetch``."""
+async def _route(
+    page: CDPPage,
+    config: SessionConfig,
+    guard: PrivateNetGuard | None = None,
+    top: str | None = None,
+) -> None:
+    """Block resource types, answer proxy authentication and judge hosts through ``Fetch``."""
     await intercept(
         page.connection,
         page.session_id,
         blocked=BLOCKED_TYPES[config.resource_policy],
         credentials=_credentials(config),
+        guard=guard,
+        top=top,
     )
 
 
@@ -274,16 +332,24 @@ async def intercept(
     *,
     blocked: tuple[str, ...] = (),
     credentials: tuple[str, str] | None = None,
+    guard: PrivateNetGuard | None = None,
+    top: str | None = None,
 ) -> None:
-    """Fail ``blocked`` resource types and answer proxy authentication.
+    """Fail ``blocked`` resource types, judge hosts and answer proxy authentication.
 
     ``session_id`` None intercepts at the browser target, which covers every
-    page, frame and worker of the browser. Without credentials only the
-    blocked types are paused, so other requests never wait on this process.
+    page, frame and worker of the browser. Without credentials or a guard only
+    the blocked types are paused, so other requests never wait on this process.
     With credentials every request is paused, because ``Fetch`` reports
-    authentication only for requests it intercepts.
+    authentication only for requests it intercepts. A guard that pauses all
+    requests judges every one; otherwise it judges ``Document`` requests.
+    ``top`` is the page's target id: a document whose frame is ``top`` is the
+    main frame, and its non-public hop is recorded on the guard.
+
+    Raises:
+        WebSkrapError: ``internal`` when the guard is on and ``Fetch`` refuses.
     """
-    if not blocked and credentials is None:
+    if not blocked and credentials is None and guard is None:
         return
 
     def spawn(method: str, params: dict[str, Any]) -> None:
@@ -291,8 +357,11 @@ async def intercept(
 
     def on_paused(params: dict[str, Any]) -> None:
         request = {"requestId": params["requestId"]}
-        if params.get("resourceType") in blocked:
+        kind = params.get("resourceType")
+        if kind in blocked:
             spawn("Fetch.failRequest", {**request, "errorReason": "BlockedByClient"})
+        elif guard is not None and (guard.pauses_all or kind == "Document"):
+            _spawn(_judge(connection, session_id, guard, params, top))
         else:
             spawn("Fetch.continueRequest", request)
 
@@ -310,12 +379,44 @@ async def intercept(
         )
 
     connection.on("Fetch.requestPaused", on_paused, session_id=session_id)
+    params: dict[str, Any]
+    if credentials is not None or (guard is not None and guard.pauses_all):
+        params = {"patterns": [{"urlPattern": "*"}]}
+    else:
+        kinds = (*blocked, "Document") if guard is not None else blocked
+        params = {"patterns": [{"urlPattern": "*", "resourceType": kind} for kind in kinds]}
     if credentials is not None:
         connection.on("Fetch.authRequired", on_auth, session_id=session_id)
-        params: dict[str, Any] = {"patterns": [{"urlPattern": "*"}], "handleAuthRequests": True}
+        params["handleAuthRequests"] = True
+    try:
+        await connection.send("Fetch.enable", params, session_id=session_id)
+    except WebSkrapError as exc:
+        if guard is None:
+            raise
+        msg = "private network guard could not start"
+        raise WebSkrapError(msg, code=ErrorCode.INTERNAL) from exc
+
+
+async def _judge(
+    connection: CDPConnection,
+    session_id: str | None,
+    guard: PrivateNetGuard,
+    params: dict[str, Any],
+    top: str | None,
+) -> None:
+    """Continue or fail one paused request, exactly once."""
+    request = {"requestId": params["requestId"]}
+    main_document = params.get("resourceType") == "Document" and params.get("frameId") == top
+    record = top if main_document else None
+    try:
+        allowed = await guard.allows(params.get("request", {}).get("url", ""), record)
+    except Exception:  # noqa: BLE001 - a request that cannot be judged fails closed
+        allowed = False
+    if allowed:
+        await _send_quietly(connection, session_id, "Fetch.continueRequest", request)
     else:
-        params = {"patterns": [{"urlPattern": "*", "resourceType": kind} for kind in blocked]}
-    await connection.send("Fetch.enable", params, session_id=session_id)
+        failure = {**request, "errorReason": "AddressUnreachable"}
+        await _send_quietly(connection, session_id, "Fetch.failRequest", failure)
 
 
 async def _send_quietly(

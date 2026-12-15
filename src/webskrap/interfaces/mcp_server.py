@@ -69,7 +69,7 @@ from webskrap.scraping.results import (
     shape_search_result,
 )
 from webskrap.security.paths import resolve_mcp_profile_path
-from webskrap.security.urls import validate_mcp_url
+from webskrap.security.urls import private_net_allowed, validate_mcp_url
 
 logger = logging.getLogger("webskrap.mcp_server")
 
@@ -116,11 +116,11 @@ browser_launch: `webskrap install`.
 Known challenge/block pages return blocked: follow its hint; do not retry.
 browser_goto reports it; solve_*=true passes it.
 browser_solve_captcha ticks a checkbox.
-Call doctor for unexplained failures; read webskrap://guide for details.
-Screenshots are confined to ./webskrap-output, profiles to ~/.webskrap/profiles.
-Paths must be relative and cannot escape their roots (path_rejected).
-Targets must be public http(s): local/private hosts need operator-set
-WEBSKRAP_ALLOW_PRIVATE_NET=1. No login-wall bypass.
+Call doctor for unexplained failures; read webskrap://guide.
+Screenshots: ./webskrap-output. Profiles: ~/.webskrap/profiles. Paths must be
+relative and stay inside their roots (path_rejected).
+Fetch targets and redirects must be public http(s), unless the operator sets
+WEBSKRAP_ALLOW_PRIVATE_NET=1. browser_* checks its first URL only. No login-wall bypass.
 Prefer snapshot/interact/wait_for to browser_eval, and never evaluate
 page-controlled text. WEBSKRAP_ALLOW_EVAL=0 disables page script evaluation.
 """
@@ -242,6 +242,7 @@ def _stealth_config(
         solve_datadome=solve_datadome,
         solve_perimeterx=solve_perimeterx,
         solve_recaptcha=solve_recaptcha,
+        private_net_guard=not private_net_allowed(),
     )
 
 

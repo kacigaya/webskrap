@@ -226,6 +226,16 @@ class SessionConfig(BaseModel):
     solve_datadome: bool = False
     solve_perimeterx: bool = False
     solve_recaptcha: bool = False
+    private_net_guard: bool = Field(
+        default=False,
+        description=(
+            "Refuse navigations, redirects and iframes whose host is not public, judged by "
+            "WebSkrap's own DNS lookup. On browsers with verified Local Network Access, "
+            "Chromium blocks subresource requests to private addresses; on other browsers "
+            "WebSkrap judges every request. The MCP server turns this on unless "
+            "WEBSKRAP_ALLOW_PRIVATE_NET is set."
+        ),
+    )
 
     @model_validator(mode="before")
     @classmethod

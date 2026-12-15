@@ -30,6 +30,7 @@ from webskrap.driver import cdp_dom, cdp_setup
 from webskrap.driver.cdp import CDPPage
 from webskrap.driver.launch import CDPBrowser
 from webskrap.driver.polling import poll
+from webskrap.driver.private_net import PrivateNetGuard
 from webskrap.errors import (
     ErrorCode,
     WebSkrapError,
@@ -107,6 +108,7 @@ class WebSkrapSession:
         profile: BrowserProfile,
         display: VirtualDisplay | None = None,
         context_id: str | None = None,
+        guard: PrivateNetGuard | None = None,
     ) -> None:
         """Adopt a launched browser; :meth:`WebSkrapClient.session` calls this.
 
@@ -119,6 +121,7 @@ class WebSkrapSession:
         self.profile = profile
         self._display = display
         self._context_id = context_id
+        self.guard = guard
         self._closed = False
 
     async def __aenter__(self) -> WebSkrapSession:
@@ -151,7 +154,7 @@ class WebSkrapSession:
                         "resource_policy": ResourcePolicy.LITE if text_only else ResourcePolicy.ALL
                     }
                 )
-            await cdp_setup.prepare_page(page, config, self.profile)
+            await cdp_setup.prepare_page(page, config, self.profile, self.guard)
         except BaseException:
             with CancelScope(shield=True):
                 await self.close_page(page)
@@ -160,6 +163,8 @@ class WebSkrapSession:
 
     async def close_page(self, page: CDPPage) -> None:
         """Close a page from :meth:`new_page`. Idempotent."""
+        if self.guard is not None:
+            self.guard.blocked.pop(page.target_id, None)
         with suppress(WebSkrapError):
             await self.browser.connection.send(
                 "Target.closeTarget", {"targetId": page.target_id}, timeout_s=5
@@ -248,8 +253,9 @@ class WebSkrapSession:
         Raises:
             WebSkrapError: If the session is closed, the readiness selector is
                 blank or invalid (``usage``), a known challenge is detected
-                (``blocked``), the network fails (``navigation``), or a wait
-                runs out (``timeout``).
+                (``blocked``), a main-frame hop reaches a private address under
+                the MCP guard (``private_network``), the network fails
+                (``navigation``), or a wait runs out (``timeout``).
         """
         self._ensure_open()
         url = validate_url(url)
@@ -259,7 +265,11 @@ class WebSkrapSession:
         timeout_s = (timeout_ms or self.config.navigation_timeout_ms) / 1000
         async with self._open_page(text_only=text_only and not screenshot) as (page, documents):
             deadline = time.monotonic() + timeout_s
-            response = await page.goto(url, wait_until=wait_until, timeout_s=timeout_s)
+            try:
+                response = await page.goto(url, wait_until=wait_until, timeout_s=timeout_s)
+            except WebSkrapError:
+                self._raise_if_private(page)
+                raise
             solving = {
                 "solve_cloudflare": _override(solve_cloudflare, self.config.solve_cloudflare),
                 "solve_datadome": _override(solve_datadome, self.config.solve_datadome),
@@ -296,6 +306,7 @@ class WebSkrapSession:
             )
             screenshot_path = await _maybe_screenshot(page, screenshot)
             cookies = await self.cookies()
+            self._raise_if_private(page)
             return FetchResult(
                 url=url,
                 final_url=(
@@ -316,6 +327,12 @@ class WebSkrapSession:
                 links=[Link(**link) for link in state["links"]],
                 links_total=state["links_total"],
             )
+
+    def _raise_if_private(self, page: CDPPage) -> None:
+        """Raise ``private_network`` when the page's main frame reached a non-public host."""
+        if self.guard is not None and (url := self.guard.blocked.get(page.target_id)):
+            msg = f"navigation to a private or local address was blocked: {url}"
+            raise WebSkrapError(msg, code=ErrorCode.PRIVATE_NETWORK)
 
     async def search(
         self,

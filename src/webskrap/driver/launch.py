@@ -47,6 +47,8 @@ class CDPBrowser:
     log_path: Path
     temp_dir: Path
     process: subprocess.Popen[bytes] | None = None
+    #: ``Browser.getVersion`` product, such as ``Chrome/158.0.8127.88``.
+    product: str = ""
     _closed: bool = field(default=False, init=False)
 
     async def new_page(self, *, context_id: str | None = None) -> CDPPage:
@@ -244,13 +246,14 @@ async def launch(
     else:
         browser = await _launch_on_pipe(command, environment, log_path, temp_dir)
     try:
-        await browser.connection.send("Browser.getVersion", timeout_s=timeout_s)
+        version = await browser.connection.send("Browser.getVersion", timeout_s=timeout_s)
     except BaseException as exc:
         await browser.close()
         if isinstance(exc, WebSkrapError) and exc.code is ErrorCode.TIMEOUT:
             msg = f"browser did not answer over CDP within {timeout_s:.0f}s"
             raise WebSkrapError(msg, code=ErrorCode.BROWSER_LAUNCH) from exc
         raise
+    browser.product = str(version.get("product", ""))
     return browser
 
 
