@@ -11,8 +11,9 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Awaitable, Callable
+from contextlib import AsyncExitStack
 from pathlib import Path
-from typing import Annotated, Any, TypeVar
+from typing import Annotated, Any, NoReturn, TypeVar
 
 import typer
 from rich.console import Console
@@ -29,9 +30,11 @@ from webskrap.config.parsing import (
     parse_wait_until,
     parse_webrtc_ip_handling_policy,
 )
+from webskrap.config.profile import BrowserProfile
 from webskrap.config.profiles import get_profile, list_profiles
 from webskrap.config.search import SearchEngine
 from webskrap.errors import (
+    EXIT_CODES,
     ErrorCode,
     WebSkrapError,
     first_line,
@@ -61,7 +64,9 @@ from webskrap.interfaces.cli_output import (
 )
 from webskrap.interfaces.cli_schema import describe_command
 from webskrap.scraping.client import WebSkrapClient
+from webskrap.scraping.crawl import Crawl, CrawlOptions, crawl_options
 from webskrap.scraping.results import shape_fetch_result, shape_search_result
+from webskrap.scraping.session import WebSkrapSession
 
 app = typer.Typer(help="WebSkrap browser scraping toolkit.")
 app.add_typer(browser_app, name="browser")
@@ -605,6 +610,154 @@ def map_command(
     print_json(result.model_dump(mode="json"))
 
 
+@app.command("crawl")
+def crawl_command(
+    url: Annotated[str, typer.Argument(help="Start URL, http or https.")],
+    max_pages: Annotated[
+        int,
+        typer.Option("--max-pages", min=1, help="Most pages to attempt."),
+    ] = 50,
+    max_depth: Annotated[
+        int,
+        typer.Option("--max-depth", min=0, help="Most link hops from the start page."),
+    ] = 2,
+    include_path: Annotated[
+        list[str] | None,
+        typer.Option("--include-path", help="Crawl only paths under this prefix. Repeatable."),
+    ] = None,
+    exclude_path: Annotated[
+        list[str] | None,
+        typer.Option("--exclude-path", help="Skip paths under this prefix. Repeatable."),
+    ] = None,
+    include_subdomains: Annotated[
+        bool,
+        typer.Option("--include-subdomains", help="Also crawl hosts under the start host."),
+    ] = False,
+    ignore_robots: Annotated[
+        bool,
+        typer.Option("--ignore-robots", help="Do not read or obey robots.txt."),
+    ] = False,
+    output: Annotated[
+        str,
+        typer.Option("--output", help="Page content: markdown, text or html."),
+    ] = "markdown",
+    max_seconds: Annotated[
+        float | None,
+        typer.Option("--max-seconds", help="Stop the crawl after this many seconds."),
+    ] = None,
+    max_chars: Annotated[
+        int | None,
+        typer.Option("--max-chars", min=0, help="Cut each page's content to this many characters."),
+    ] = None,
+    profile: ProfileOption = "desktop-chrome",
+    channel: ChannelOption = "chrome",
+    timeout_ms: Annotated[
+        float,
+        typer.Option("--timeout-ms", min=1, help="Timeout for each page load."),
+    ] = 30_000,
+    no_sandbox: NoSandboxOption = False,
+    virtual_display: VirtualDisplayOption = False,
+    geoip: GeoipOption = False,
+) -> None:
+    """Crawl a site breadth-first and print one JSON line per page.
+
+    Each page is printed as it finishes, then one line holds stop_reason.
+    Exits 0 when at least one page was read. Otherwise the exit status is that
+    of the failure kind, or navigation when the kinds differ.
+    """
+    selected_profile = get_profile(profile)
+    options = _crawl_options_or_fail(
+        url,
+        max_pages=max_pages,
+        max_depth=max_depth,
+        include_paths=include_path or [],
+        exclude_paths=exclude_path or [],
+        include_subdomains=include_subdomains,
+        respect_robots=not ignore_robots,
+        output=output,
+        max_seconds=max_seconds,
+        timeout_ms=timeout_ms,
+    )
+    config = _session_config(
+        channel=channel,
+        no_sandbox=no_sandbox,
+        user_data_dir=None,
+        timeout_ms=timeout_ms,
+        resource_policy=ResourcePolicy.AUTO,
+        decline_cookies=True,
+        decline_cookies_timeout_ms=2_000,
+        profile_mode="native",
+        reduce_fingerprint_surface=False,
+        mask_headless_user_agent=False,
+        virtual_display=virtual_display,
+        gpu=GpuBackend.AUTO,
+        fake_media_devices=False,
+        launch_args=[],
+        webrtc_ip_handling_policy=None,
+        geoip=geoip,
+    )
+    try:
+        successes, failures = asyncio.run(
+            _stream_crawl(options, config, selected_profile, max_chars)
+        )
+    except (typer.Exit, typer.Abort, typer.BadParameter):
+        raise
+    except Exception as exc:
+        _fail_run(exc, "human")
+    if successes == 0:
+        raise typer.Exit(code=_crawl_exit_status(failures))
+
+
+def _crawl_options_or_fail(url: str, **options: Any) -> CrawlOptions:
+    try:
+        return crawl_options(url, **options)
+    except WebSkrapError as exc:
+        fail(exc, "human")
+
+
+async def _stream_crawl(
+    options: CrawlOptions,
+    config: SessionConfig,
+    profile: BrowserProfile,
+    max_chars: int | None,
+) -> tuple[int, list[str]]:
+    """Print each crawled page as a JSON line; return the success and failure codes."""
+    successes = 0
+    failures: list[str] = []
+    async with WebSkrapClient() as client, AsyncExitStack() as stack:
+
+        async def open_session(resolved: SessionConfig) -> WebSkrapSession:
+            return await stack.enter_async_context(
+                client._crawl_session(config=resolved, profile=profile)
+            )
+
+        session = await with_channel_fallback(open_session, config, on_retry=_announce_retry)
+        crawl = Crawl(session, options)
+        async with crawl:
+            async for page in crawl:
+                if max_chars is not None and len(page.content) > max_chars:
+                    page = page.model_copy(
+                        update={"content": page.content[:max_chars], "truncated": True}
+                    )
+                print_json(page.model_dump(mode="json"))
+                if page.error is None:
+                    successes += 1
+                else:
+                    failures.append(page.error["code"])
+        print_json({"stop_reason": crawl.stop_reason})
+    return successes, failures
+
+
+def _crawl_exit_status(failures: list[str]) -> int:
+    kinds = set(failures)
+    if len(kinds) == 1:
+        try:
+            return EXIT_CODES[ErrorCode(kinds.pop())]
+        except ValueError:
+            pass
+    return EXIT_CODES[ErrorCode.NAVIGATION]
+
+
 def _session_config(
     *,
     channel: str | None,
@@ -667,25 +820,30 @@ async def _run_command(
         async with WebSkrapClient() as client:
             return await run(client, resolved)
 
-    def announce(failed: str | None, retry: str | None) -> None:
-        stderr_console.print(
-            f"[yellow]channel '{failed}' did not launch; retrying with {retry}[/yellow]"
-        )
-
     try:
-        return await with_channel_fallback(attempt, config, on_retry=announce)
+        return await with_channel_fallback(attempt, config, on_retry=_announce_retry)
     except (typer.Exit, typer.Abort, typer.BadParameter):
         raise
     except Exception as exc:
-        if is_sandbox_failure(exc):
-            # The first line only says the browser closed; the cause is in the
-            # browser log below it.
-            message = "Browser did not launch: Chromium's OS sandbox could not start"
-            fail(WebSkrapError(message, code=ErrorCode.SANDBOX), output_format)
-        if is_launch_failure(exc):
-            message = f"Browser did not launch: {first_line(exc)}"
-            fail(WebSkrapError(message, code=ErrorCode.BROWSER_LAUNCH), output_format)
-        fail(exc, output_format)
+        _fail_run(exc, output_format)
+
+
+def _announce_retry(failed: str | None, retry: str | None) -> None:
+    stderr_console.print(
+        f"[yellow]channel '{failed}' did not launch; retrying with {retry}[/yellow]"
+    )
+
+
+def _fail_run(exc: Exception, output_format: OutputFormat) -> NoReturn:
+    if is_sandbox_failure(exc):
+        # The first line only says the browser closed; the cause is in the
+        # browser log below it.
+        message = "Browser did not launch: Chromium's OS sandbox could not start"
+        fail(WebSkrapError(message, code=ErrorCode.SANDBOX), output_format)
+    if is_launch_failure(exc):
+        message = f"Browser did not launch: {first_line(exc)}"
+        fail(WebSkrapError(message, code=ErrorCode.BROWSER_LAUNCH), output_format)
+    fail(exc, output_format)
 
 
 def _print_doctor_result(result: dict[str, Any]) -> None:
