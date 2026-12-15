@@ -36,6 +36,7 @@ from webskrap.errors import (
     ErrorCode,
     WebSkrapError,
 )
+from webskrap.scraping.crawl import Crawl, crawl_options
 from webskrap.scraping.discovery import discover
 from webskrap.scraping.results import FetchResult, Link, MapResult, SearchResult
 from webskrap.scraping.search import parse_results, resolve_redirects, search_url
@@ -186,6 +187,8 @@ class WebSkrapSession:
         finally:
             documents.stop()
             with CancelScope(shield=True):
+                if hops is not None:
+                    await hops.close()
                 await self.close_page(page)
 
     async def fetch(
@@ -367,9 +370,10 @@ class WebSkrapSession:
     ) -> MapResult:
         """List the URLs of ``url``'s site from its robots.txt, sitemaps and links.
 
-        Fetches robots.txt, then the sitemaps it names (or ``/sitemap.xml``, then
-        ``/sitemap_index.xml``), then loads ``url`` once for its links. Only the
-        start page is loaded; no other page is. Every request follows the
+        Fetches robots.txt, then the sitemaps it names, then loads ``url`` once for
+        its links. Only when robots.txt names no sitemap does it try
+        ``/sitemap.xml`` and then ``/sitemap_index.xml``, after the page links.
+        Only the start page is loaded; no other page is. Every request follows the
         robots.txt rules of its origin and stays in scope. Entries that robots.txt
         disallows are still listed.
 
@@ -399,6 +403,76 @@ class WebSkrapSession:
             sitemap=sitemap,
             page_links=page_links,
             max_seconds=max_seconds,
+        )
+
+    def crawl(
+        self,
+        url: str,
+        *,
+        max_pages: int = 50,
+        max_depth: int = 2,
+        include_paths: tuple[str, ...] | list[str] = (),
+        exclude_paths: tuple[str, ...] | list[str] = (),
+        include_subdomains: bool = False,
+        respect_robots: bool = True,
+        output: str = "markdown",
+        max_seconds: float | None = None,
+        wait_until: WaitUntil = "domcontentloaded",
+        timeout_ms: float | None = None,
+        ready_selector: str | None = None,
+    ) -> Crawl:
+        """Return a crawl of ``url``'s site, to be used as an async context manager.
+
+        Pages are read one at a time, breadth-first by depth. Each link is
+        followed only when it is in scope, passes the path filters, is not a
+        binary file and is allowed by robots.txt of its origin. Each page is
+        read with :meth:`fetch`, so consent notices, challenges and the private
+        network guard apply to every page.
+
+        Use it as ``async with session.crawl(url) as crawl: async for page in
+        crawl: ...``. Leaving the block ends the crawl, also after a ``break``, and
+        leaves no tab open. ``crawl.stop_reason`` names why the crawl ended.
+        Crawls on one session share cookies but not their frontier or robots
+        cache. The session's download behaviour is unchanged.
+
+        Args:
+            url: Start URL, http or https.
+            max_pages: Most pages to attempt. Skipped links do not count.
+            max_depth: Most link hops from the start page.
+            include_paths: Crawl only paths under these prefixes.
+            exclude_paths: Skip paths under these prefixes; wins over include.
+            include_subdomains: Also crawl hosts under the start host.
+            respect_robots: Obey robots.txt rules and Crawl-delay (capped at 30 s).
+            output: ``"markdown"``, ``"text"`` or ``"html"`` page content.
+            max_seconds: One deadline over robots reads, delays and pages.
+            wait_until: Load state to wait for on each page.
+            timeout_ms: Navigation timeout for each page.
+            ready_selector: Optional CSS selector or ref that must be visible.
+
+        Returns:
+            A :class:`~webskrap.scraping.crawl.Crawl`.
+
+        Raises:
+            WebSkrapError: If the session is closed or an argument is out of range
+                (``usage``).
+        """
+        self._ensure_open()
+        return Crawl(
+            self,
+            crawl_options(
+                url,
+                max_pages=max_pages,
+                max_depth=max_depth,
+                include_paths=include_paths,
+                exclude_paths=exclude_paths,
+                include_subdomains=include_subdomains,
+                respect_robots=respect_robots,
+                output=output,
+                max_seconds=max_seconds,
+                wait_until=wait_until,
+                timeout_ms=timeout_ms,
+                ready_selector=ready_selector,
+            ),
         )
 
     async def _deny_downloads(self) -> None:

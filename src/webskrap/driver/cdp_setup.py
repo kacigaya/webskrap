@@ -36,7 +36,7 @@ import base64
 import json
 from collections.abc import AsyncIterator, Awaitable, Callable, Coroutine
 from contextlib import asynccontextmanager, suppress
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
@@ -86,10 +86,27 @@ HopJudge = Callable[[str], Awaitable[str | None]]
 
 @dataclass
 class HopGate:
-    """Judges the main-frame document hops of one page; keeps the first refusal."""
+    """Judges the main-frame document hops of one page; keeps the first refusal.
+
+    The judging tasks belong to the page: :meth:`close` cancels and awaits any
+    still running, such as a robots read that outlived the page.
+    """
 
     check: HopJudge
     refusal: str | None = None
+    tasks: set[asyncio.Task[None]] = field(default_factory=set)
+
+    def spawn(self, work: Coroutine[Any, Any, None]) -> None:
+        """Run ``work`` as a task owned by this gate."""
+        task = asyncio.create_task(work)
+        self.tasks.add(task)
+        task.add_done_callback(self.tasks.discard)
+
+    async def close(self) -> None:
+        """Cancel the owned tasks and wait until each has finished."""
+        for task in tuple(self.tasks):
+            task.cancel()
+        await asyncio.gather(*tuple(self.tasks), return_exceptions=True)
 
 
 def _spawn(work: Coroutine[Any, Any, None]) -> None:
@@ -410,7 +427,11 @@ async def intercept(
         elif (guard is not None and (guard.pauses_all or kind == "Document")) or (
             hops is not None and kind == "Document"
         ):
-            _spawn(_judge(connection, session_id, guard, hops, params, top))
+            judging = _judge(connection, session_id, guard, hops, params, top)
+            if hops is not None:
+                hops.spawn(judging)
+            else:
+                _spawn(judging)
         else:
             spawn("Fetch.continueRequest", request)
 

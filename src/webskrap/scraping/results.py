@@ -5,7 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any, Literal
 
-from pydantic import BaseModel, Field, PrivateAttr
+from pydantic import BaseModel, Field, PrivateAttr, field_validator
 
 from webskrap.config.search import SearchEngine
 from webskrap.driver.text_search import text_window
@@ -226,7 +226,8 @@ class MapResult(BaseModel):
 
     ``truncated`` is True when discovery stopped at a cap or the deadline;
     ``stop_reason`` names it (``limit``, ``deadline``, ``documents``,
-    ``pending``, ``start_off_scope`` or ``start_robots``), or is None.
+    ``pending``, ``start_off_scope``, ``start_robots`` or ``robots_unreachable``),
+    or is None.
     """
 
     url: str
@@ -234,3 +235,49 @@ class MapResult(BaseModel):
     total: int
     truncated: bool
     stop_reason: str | None = None
+
+
+MAX_CRAWL_TITLE_CHARS = 1024
+MAX_CRAWL_ERROR_CHARS = 512
+
+
+class CrawlPage(BaseModel):
+    """One page that :meth:`WebSkrapSession.crawl` read, or why it could not.
+
+    ``error`` holds ``code`` and ``message`` when the page failed; the title and
+    content are then empty. ``final_url`` is the normalized URL the browser
+    settled on, after redirects. ``title`` and the error message are cut to
+    their caps on creation.
+    """
+
+    url: str
+    final_url: str | None = None
+    depth: int
+    status: int | None = None
+    title: str = ""
+    content: str = ""
+    truncated: bool = False
+    error: dict[str, str] | None = None
+
+    @field_validator("title")
+    @classmethod
+    def _cap_title(cls, value: str) -> str:
+        return value[:MAX_CRAWL_TITLE_CHARS]
+
+    @field_validator("error")
+    @classmethod
+    def _cap_error(cls, value: dict[str, str] | None) -> dict[str, str] | None:
+        if value is None:
+            return None
+        return {**value, "message": value.get("message", "")[:MAX_CRAWL_ERROR_CHARS]}
+
+
+class CrawlResult(BaseModel):
+    """The pages of a crawl, in the order they were read, and why it stopped.
+
+    ``stop_reason`` is one of ``max_pages``, ``frontier_empty``, ``deadline``,
+    ``blocked_streak``, ``start_off_scope`` or ``output_cap``.
+    """
+
+    pages: list[CrawlPage] = Field(default_factory=list)
+    stop_reason: str

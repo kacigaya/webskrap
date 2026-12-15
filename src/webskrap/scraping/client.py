@@ -37,9 +37,12 @@ from webskrap.errors import (
     ErrorCode,
     WebSkrapError,
 )
-from webskrap.scraping.results import FetchResult, MapResult, SearchResult
+from webskrap.scraping.crawl import Crawl, crawl_options
+from webskrap.scraping.results import CrawlResult, FetchResult, MapResult, SearchResult
 from webskrap.scraping.session import WebSkrapSession
 from webskrap.security.urls import validate_url
+
+MAX_CLIENT_CRAWL_PAGES = 1000
 
 
 class WebSkrapClient:
@@ -357,6 +360,101 @@ class WebSkrapClient:
                 page_links=page_links,
                 max_seconds=max_seconds,
             )
+
+    async def crawl(
+        self,
+        url: str,
+        *,
+        max_pages: int = 50,
+        max_depth: int = 2,
+        include_paths: tuple[str, ...] | list[str] = (),
+        exclude_paths: tuple[str, ...] | list[str] = (),
+        include_subdomains: bool = False,
+        respect_robots: bool = True,
+        output: str = "markdown",
+        max_seconds: float | None = None,
+        wait_until: WaitUntil = "domcontentloaded",
+        timeout_ms: float | None = None,
+        ready_selector: str | None = None,
+        max_total_chars: int = 50_000_000,
+        config: SessionConfig | None = None,
+        profile: str | BrowserProfile | None = None,
+    ) -> CrawlResult:
+        """Crawl a site in a throwaway session and return every page.
+
+        Runs :meth:`WebSkrapSession.crawl` with one page at a time. Downloads are
+        refused in the throwaway session. For large crawls, use the session form,
+        which streams pages and has no total cap.
+
+        Args:
+            url: Start URL, http or https.
+            max_pages: Most pages to attempt, at most 1,000.
+            max_depth: Most link hops from the start page.
+            include_paths: Crawl only paths under these prefixes.
+            exclude_paths: Skip paths under these prefixes.
+            include_subdomains: Also crawl hosts under the start host.
+            respect_robots: Obey robots.txt rules and Crawl-delay.
+            output: ``"markdown"``, ``"text"`` or ``"html"`` page content.
+            max_seconds: One deadline over robots reads, delays and pages.
+            wait_until: Load state to wait for on each page.
+            timeout_ms: Navigation timeout for each page.
+            ready_selector: Optional CSS selector or ref that must be visible.
+            max_total_chars: Cap on the summed length of titles, contents and error
+                messages. The page that crosses it is cut and the crawl stops with
+                ``output_cap``.
+            config: Session config; defaults to ``default_config``.
+            profile: Profile name, :class:`~webskrap.config.profile.BrowserProfile`, or
+                None for the default.
+
+        Returns:
+            A :class:`~webskrap.scraping.results.CrawlResult`.
+
+        Raises:
+            WebSkrapError: If the client is closing, the browser cannot start, or an
+                argument is out of range (``usage``).
+        """
+        if max_pages > MAX_CLIENT_CRAWL_PAGES:
+            msg = f"max_pages is capped at {MAX_CLIENT_CRAWL_PAGES} in the client"
+            raise WebSkrapError(msg, code=ErrorCode.USAGE)
+        if max_total_chars < 0:
+            raise WebSkrapError("max_total_chars must be 0 or more", code=ErrorCode.USAGE)
+        options = crawl_options(
+            url,
+            max_pages=max_pages,
+            max_depth=max_depth,
+            include_paths=include_paths,
+            exclude_paths=exclude_paths,
+            include_subdomains=include_subdomains,
+            respect_robots=respect_robots,
+            output=output,
+            max_seconds=max_seconds,
+            wait_until=wait_until,
+            timeout_ms=timeout_ms,
+            ready_selector=ready_selector,
+        )
+        async with self._crawl_session(config=config, profile=profile) as session:
+            crawl = Crawl(session, options, max_total_chars=max_total_chars)
+            async with crawl:
+                pages = [page async for page in crawl]
+        if crawl.stop_reason is None:
+            raise WebSkrapError("crawl ended without a stop reason", code=ErrorCode.INTERNAL)
+        return CrawlResult(pages=pages, stop_reason=crawl.stop_reason)
+
+    @asynccontextmanager
+    async def _crawl_session(
+        self,
+        *,
+        config: SessionConfig | None,
+        profile: str | BrowserProfile | None,
+    ) -> AsyncIterator[WebSkrapSession]:
+        """Yield a throwaway session that refuses downloads, closed on exit.
+
+        Crawls use it for pages they open themselves, so a file behind a link
+        saves nothing.
+        """
+        async with self._temporary_session("crawl", config=config, profile=profile) as session:
+            await session._deny_downloads()
+            yield session
 
     async def session(
         self,

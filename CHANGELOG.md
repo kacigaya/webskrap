@@ -11,6 +11,14 @@ history, so they summarize each release rather than list every change.
 
 ### Added
 
+- `crawl`: `session.crawl()` is an async context manager and iterator of
+  `CrawlPage`, with `stop_reason`. `client.crawl()` returns a `CrawlResult`
+  from a temporary session that refuses downloads, and caps `max_pages` at 1,000
+  and the summed output with `max_total_chars`. The CLI `webskrap crawl` prints
+  one JSON line per page and a final `stop_reason` line. Pages are read breadth
+  first, in scope, under the same robots.txt, private-network and path rules as
+  `map`. Each hop is judged before it is sent, so a refused hop becomes an
+  `off_scope`, `robots` or `private_network` page error.
 - `map`: `client.map()`, `session.map()` and `webskrap map URL` list a site's
   URLs from robots.txt, its sitemaps (gzip and sitemap indexes included) and
   the start page's links, in discovery order. Discovery stops at `limit` or

@@ -323,13 +323,22 @@ guard bypass is not.
 
 ### Discovery order
 
-1. Read the origin's robots.txt. Collect `Sitemap:` lines in scope.
-2. If there are none, try `/sitemap.xml`, then `/sitemap_index.xml`.
-3. Read sitemaps breadth-first within the caps.
-4. If `page_links` and robots.txt allows the start URL, fetch it with links
+1. Read the origin's robots.txt. If it is unreachable (network error, timeout,
+   challenge, 401, 403, 429 or 5xx), stop with `robots_unreachable`.
+2. Collect `Sitemap:` lines in scope. Read them breadth-first, with their
+   children, within the caps.
+3. If `page_links` and robots.txt allows the start URL, fetch it with links
    (see "Links") under the hop check, and add in-scope links.
-5. Normalize, dedupe, stop at `limit`. `stop_reason` names the cap that ended
+4. Only if robots.txt declared no sitemap, try `/sitemap.xml`, then
+   `/sitemap_index.xml`, and add their entries after the page links.
+5. Each request to an origin waits out that origin's Crawl-delay first, counting
+   the robots.txt read as a request. A wait that would pass `max_seconds` stops
+   discovery with `deadline`.
+6. Normalize, dedupe, stop at `limit`. `stop_reason` names the cap that ended
    discovery, or None.
+
+Entry order: declared sitemap entries, then page links, then fallback sitemap
+entries.
 
 `map` lists URLs that robots.txt disallows, because it does not fetch them.
 
@@ -478,7 +487,16 @@ a public API change.
   4xx: allow all. Status 5xx, network error or unreachable: disallow the
   origin and record one error.
 - `Crawl-delay` (non-standard) is honored, capped at 30 s, inside the
-  deadline.
+  deadline. Each page waits out its origin's delay before its navigation
+  starts, and the robots.txt read counts as a request. A hop never sleeps: a
+  redirect to an origin still inside its delay fails that hop with
+  `crawl_delay`, and the destination is re-queued at the same depth. That
+  refused hop yields no page and refunds its attempt the first time a
+  destination is deferred; a repeat deferral counts, which bounds redirect
+  loops.
+- An unreachable start-origin robots.txt yields one `robots_unreachable`
+  error for the seed and stops with `frontier_empty`. Links into such an origin
+  are skipped and counted, not reported.
 - `respect_robots=False` skips all of this.
 
 ### CLI
