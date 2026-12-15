@@ -31,3 +31,23 @@ async def test_desktop_window_sizing_preserves_real_failures_and_cancellation(er
     page = CDPPage(connection, "session", "page")
     with pytest.raises(type(error)):
         await cdp_setup._fit_window(page, get_profile(None))
+
+
+async def test_storage_state_restores_partitioned_cookies() -> None:
+    browser = MagicMock()
+    browser.connection.send = AsyncMock()
+    cookie = {"name": "n", "value": "v", "domain": "a.test", "partitionKey": "https://b.test"}
+    state = {
+        "cookies": [
+            cookie,
+            {**cookie, "_crHasCrossSiteAncestor": False},
+            {**cookie, "partitionKey": ""},
+        ]
+    }
+    await cdp_setup.apply_storage_state(browser, state)
+    sent = browser.connection.send.call_args.args[1]["cookies"]
+    assert [param.get("partitionKey") for param in sent] == [
+        {"topLevelSite": "https://b.test", "hasCrossSiteAncestor": True},
+        {"topLevelSite": "https://b.test", "hasCrossSiteAncestor": False},
+        None,
+    ]

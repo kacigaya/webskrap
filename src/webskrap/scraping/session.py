@@ -414,6 +414,14 @@ class WebSkrapSession:
                 "httpOnly": cookie.get("httpOnly", False),
                 "secure": cookie.get("secure", False),
                 "sameSite": cookie.get("sameSite", "Lax"),
+                **(
+                    {
+                        "partitionKey": cookie["partitionKey"]["topLevelSite"],
+                        "_crHasCrossSiteAncestor": cookie["partitionKey"]["hasCrossSiteAncestor"],
+                    }
+                    if cookie.get("partitionKey")
+                    else {}
+                ),
             }
             for cookie in result.get("cookies", [])
         ]

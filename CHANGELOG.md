@@ -25,6 +25,12 @@ history, so they summarize each release rather than list every change.
   `close --keep-data` (MCP `delete_data=false`) keeps any profile for one close.
   `browser list` and `open` report `keep_data`.
 
+### Fixed
+
+- `WebSkrapSession.cookies()` and `storage_state` keep a partitioned (CHIPS)
+  cookie's `partitionKey`, in Playwright's format. Before, a saved partitioned
+  cookie came back as an unpartitioned cookie.
+
 ## [4.3.0] - 2026-12-14
 
 ### Added

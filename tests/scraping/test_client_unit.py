@@ -1047,6 +1047,7 @@ async def test_channel_fallback_remembers_a_channel_whose_page_failed() -> None:
         {"cookies": [{"name": "n", "value": "v"}]},
         {"cookies": [{"name": "n", "value": "v", "domain": "a.test", "secure": "false"}]},
         {"cookies": [{"name": "n", "value": "v", "domain": "a.test", "sameSite": "lax"}]},
+        {"cookies": [{"name": "n", "value": "v", "domain": "a.test", "partitionKey": 1}]},
         {"origins": [{"origin": "https://", "localStorage": []}]},
         {"origins": [{"origin": "https:example.com", "localStorage": []}]},
         {"origins": [{"origin": "https://a.test:99999", "localStorage": []}]},
@@ -1105,6 +1106,19 @@ def test_a_real_playwright_storage_state_is_accepted() -> None:
         ],
     }
     assert load_storage_state(state) is state
+
+
+async def test_cookies_keep_the_partition_key() -> None:
+    session = _session()
+    cdp_cookie = {"name": "n", "value": "v", "domain": "a.test", "path": "/", "expires": 9.0}
+    partition = {"topLevelSite": "https://b.test", "hasCrossSiteAncestor": False}
+    session.browser.connection.send = AsyncMock(
+        return_value={"cookies": [cdp_cookie, {**cdp_cookie, "partitionKey": partition}]}
+    )
+    plain, partitioned = await session.cookies()
+    assert "partitionKey" not in plain
+    assert partitioned["partitionKey"] == "https://b.test"
+    assert partitioned["_crHasCrossSiteAncestor"] is False
 
 
 async def test_fetch_many_reuses_one_session_and_forwards_options(monkeypatch) -> None:
