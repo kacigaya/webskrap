@@ -15,6 +15,13 @@ from webskrap.scraping.results import FetchResult
 from webskrap.scraping.session import LINKS_SCRIPT
 
 
+@pytest.fixture(autouse=True)
+def public_dns(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(
+        "webskrap.security.urls._resolved_addresses", lambda _host: ["93.184.216.34"]
+    )
+
+
 def test_mcp_response_defaults_and_text_annotations() -> None:
     tools = {tool.name: tool for tool in asyncio.run(mcp_server.mcp.list_tools())}
     for name in ("fetch", "stealth_fetch", "browser_snapshot", "browser_text", "browser_eval"):

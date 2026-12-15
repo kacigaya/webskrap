@@ -12,6 +12,10 @@ boundaries. Confirm the current contract in `src/webskrap/interfaces/mcp_server.
 - `search` finds URLs for a query on Bing (default) or DuckDuckGo, with the
   same stealth controls as `stealth_fetch`. Google is not offered. Follow up
   with `stealth_fetch` on the hits worth reading.
+- `map` lists one site's URLs (robots.txt, sitemaps, start-page links) and pages
+  them with `next_offset`, with `contains` as a filter. `crawl` reads several
+  pages of one site as Markdown within `max_pages`, `max_chars` and a 64 KiB
+  total. Both take no `session` and launch a browser per call when headed.
 - `doctor` reports readiness, browser identity, CPU architecture, Fontconfig
   family count, versions, paths, environment overrides, persistent sessions,
   and the host timezone, with a warning when it is UTC. Its `fingerprint`
@@ -65,6 +69,8 @@ or `full`) to set how much of the profile pages see.
   Use `ready_selector` for deferred content. Keep cookie rejection on unless
   the page is known not to need it.
 - Keep `include_links` off unless links are needed.
+- `map` and `crawl` cap their JSON at 64 KiB; `stop_reason` says `output_cap` when
+  the page or crawl was cut. Page `map` with `next_offset`.
 - Snapshots default to `depth=6`. Set `depth=null` for an unlimited tree,
   or reduce depth before increasing `max_chars`.
 - Make `browser_eval` return the required value, not the full DOM.

@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Literal
 
 from webskrap.driver.cdp import CDPConnection, CDPPage
+from webskrap.driver.popups import PopupGate
 from webskrap.driver.transport import (
     MAX_MESSAGE_BYTES,
     PipeTransport,
@@ -47,6 +48,9 @@ class CDPBrowser:
     log_path: Path
     temp_dir: Path
     process: subprocess.Popen[bytes] | None = None
+    #: ``Browser.getVersion`` product, such as ``Chrome/158.0.8127.88``.
+    product: str = ""
+    popups: PopupGate | None = None
     _closed: bool = field(default=False, init=False)
 
     async def new_page(self, *, context_id: str | None = None) -> CDPPage:
@@ -54,7 +58,15 @@ class CDPBrowser:
         params = {"url": "about:blank"}
         if context_id is not None:
             params["browserContextId"] = context_id
-        target = await self.connection.send("Target.createTarget", params)
+        if self.popups is not None:
+            self.popups.creating()
+        try:
+            target = await self.connection.send("Target.createTarget", params)
+            if self.popups is not None:
+                self.popups.created(target["targetId"])
+        finally:
+            if self.popups is not None:
+                self.popups.finished()
         attached = await self.connection.send(
             "Target.attachToTarget", {"targetId": target["targetId"], "flatten": True}
         )
@@ -244,13 +256,14 @@ async def launch(
     else:
         browser = await _launch_on_pipe(command, environment, log_path, temp_dir)
     try:
-        await browser.connection.send("Browser.getVersion", timeout_s=timeout_s)
+        version = await browser.connection.send("Browser.getVersion", timeout_s=timeout_s)
     except BaseException as exc:
         await browser.close()
         if isinstance(exc, WebSkrapError) and exc.code is ErrorCode.TIMEOUT:
             msg = f"browser did not answer over CDP within {timeout_s:.0f}s"
             raise WebSkrapError(msg, code=ErrorCode.BROWSER_LAUNCH) from exc
         raise
+    browser.product = str(version.get("product", ""))
     return browser
 
 

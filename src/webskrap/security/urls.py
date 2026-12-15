@@ -24,6 +24,7 @@ from urllib.parse import unquote, urlsplit
 from webskrap.errors import ErrorCode, WebSkrapError
 
 PRIVATE_NET_ENV = "WEBSKRAP_ALLOW_PRIVATE_NET"
+RESOLVE_TIMEOUT_S = 2.0
 
 
 def private_net_allowed() -> bool:
@@ -77,7 +78,7 @@ def validate_url(url: str) -> str:
     return candidate
 
 
-def _host_is_blocked_literal(hostname: str) -> bool:
+def host_is_blocked_literal(hostname: str) -> bool:
     """Return True when ``hostname`` is literally non-public, without DNS."""
     lowered = hostname.strip().lower().rstrip(".")
     if lowered == "localhost" or lowered.endswith(".localhost"):
@@ -88,31 +89,31 @@ def _host_is_blocked_literal(hostname: str) -> bool:
         return False
 
 
-def _resolve_blocked(hostname: str) -> bool:
-    """Return True when ``hostname`` resolves to any non-public address."""
+def is_public_address(address: str) -> bool:
+    """Return True when ``address`` is an IP address on the public internet."""
     try:
-        infos = socket.getaddrinfo(hostname, None)
-    except OSError:
-        # Unresolvable here: leave it to the browser, which reports navigation.
+        return ipaddress.ip_address(address).is_global
+    except ValueError:
         return False
-    for info in infos:
-        try:
-            if not ipaddress.ip_address(info[4][0]).is_global:
-                return True
-        except ValueError:
-            return True
-    return False
+
+
+def _resolved_addresses(hostname: str) -> list[str]:
+    return [str(info[4][0]) for info in socket.getaddrinfo(hostname, None)]
 
 
 async def reject_private_network(url: str) -> None:
     """Reject ``url`` when its host is non-public and no opt-in is set.
 
+    A host that does not resolve is rejected too, so a name that only a
+    proxy can resolve cannot slip past the check.
+
     Args:
         url: Already scheme-validated URL.
 
     Raises:
-        WebSkrapError: If the host is non-public and ``WEBSKRAP_ALLOW_PRIVATE_NET``
-            is not set to a truthy value.
+        WebSkrapError: ``usage`` when the host is non-public and
+            ``WEBSKRAP_ALLOW_PRIVATE_NET`` is not set to a truthy value;
+            ``navigation`` when the host does not resolve.
     """
     if private_net_allowed():
         return
@@ -122,12 +123,26 @@ async def reject_private_network(url: str) -> None:
     # Chromium treats backslashes as path separators and decodes host escapes.
     # Check the host it will contact, not urllib's literal authority.
     hostname = unquote(urlsplit(url.replace("\\", "/")).hostname or "")
-    if _host_is_blocked_literal(hostname) or await asyncio.to_thread(_resolve_blocked, hostname):
-        msg = (
-            f"invalid URL '{url}': private or local hosts are blocked. "
-            f"Set {PRIVATE_NET_ENV}=1 to allow them."
+    blocked = WebSkrapError(
+        f"invalid URL '{url}': private or local hosts are blocked. "
+        f"Set {PRIVATE_NET_ENV}=1 to allow them.",
+        code=ErrorCode.USAGE,
+    )
+    if host_is_blocked_literal(hostname):
+        raise blocked
+    unresolved = WebSkrapError(
+        f"invalid URL '{url}': host did not resolve.", code=ErrorCode.NAVIGATION
+    )
+    try:
+        addresses = await asyncio.wait_for(
+            asyncio.to_thread(_resolved_addresses, hostname), RESOLVE_TIMEOUT_S
         )
-        raise WebSkrapError(msg, code=ErrorCode.USAGE)
+    except (OSError, ValueError, TimeoutError) as exc:
+        raise unresolved from exc
+    if not addresses:
+        raise unresolved
+    if not all(is_public_address(address) for address in addresses):
+        raise blocked
 
 
 async def validate_mcp_url(url: str) -> str:

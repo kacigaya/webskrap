@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
-from pydantic import BaseModel, Field, PrivateAttr
+from pydantic import BaseModel, Field, PrivateAttr, field_validator
 
 from webskrap.config.search import SearchEngine
 from webskrap.driver.text_search import text_window
@@ -210,4 +211,131 @@ def shape_search_result(result: SearchResult) -> dict[str, Any]:
         "hits_truncated": result.hits_total > len(result.hits),
         "elapsed_ms": round(result.timings.get("elapsed_ms", 0.0), 1),
         "cookie_notice_declined": result.cookie_notice_declined,
+    }
+
+
+class MapEntry(BaseModel):
+    """One URL that :meth:`WebSkrapSession.map` found, and where it came from."""
+
+    url: str
+    source: Literal["sitemap", "page"]
+    lastmod: str | None = None
+
+
+class MapResult(BaseModel):
+    """The URLs of a site, in discovery order.
+
+    ``truncated`` is True when discovery stopped at a cap or the deadline;
+    ``stop_reason`` names it (``limit``, ``deadline``, ``documents``,
+    ``pending``, ``start_off_scope``, ``start_robots`` or ``robots_unreachable``),
+    or is None.
+    """
+
+    url: str
+    entries: list[MapEntry] = Field(default_factory=list)
+    total: int
+    truncated: bool
+    stop_reason: str | None = None
+
+
+MAX_CRAWL_TITLE_CHARS = 1024
+MAX_CRAWL_ERROR_CHARS = 512
+
+
+class CrawlPage(BaseModel):
+    """One page that :meth:`WebSkrapSession.crawl` read, or why it could not.
+
+    ``error`` holds ``code`` and ``message`` when the page failed; the title and
+    content are then empty. ``final_url`` is the normalized URL the browser
+    settled on, after redirects. ``title`` and the error message are cut to
+    their caps on creation.
+    """
+
+    url: str
+    final_url: str | None = None
+    depth: int
+    status: int | None = None
+    title: str = ""
+    content: str = ""
+    truncated: bool = False
+    error: dict[str, str] | None = None
+
+    @field_validator("title")
+    @classmethod
+    def _cap_title(cls, value: str) -> str:
+        return value[:MAX_CRAWL_TITLE_CHARS]
+
+    @field_validator("error")
+    @classmethod
+    def _cap_error(cls, value: dict[str, str] | None) -> dict[str, str] | None:
+        if value is None:
+            return None
+        return {**value, "message": value.get("message", "")[:MAX_CRAWL_ERROR_CHARS]}
+
+
+class CrawlResult(BaseModel):
+    """The pages of a crawl, in the order they were read, and why it stopped.
+
+    ``stop_reason`` is one of ``max_pages``, ``frontier_empty``, ``deadline``,
+    ``blocked_streak``, ``start_off_scope`` or ``output_cap``.
+    """
+
+    pages: list[CrawlPage] = Field(default_factory=list)
+    stop_reason: str
+
+
+def json_size(value: Any) -> int:
+    """Return the UTF-8 bytes an MCP tool result of ``value`` takes.
+
+    The SDK sends the structured JSON and an indented text copy of it, so both
+    count against the budget.
+    """
+    compact = json.dumps(value, ensure_ascii=False)
+    indented = json.dumps(value, ensure_ascii=False, indent=2)
+    return len(compact.encode("utf-8")) + len(indented.encode("utf-8"))
+
+
+def shape_map_result(
+    result: MapResult, *, contains: str | None, offset: int, limit: int, budget: int
+) -> dict[str, Any]:
+    """Filter, window and fit a map into the JSON payload the MCP ``map`` tool returns.
+
+    ``contains`` keeps the URLs with that substring, then ``offset`` and ``limit``
+    pick the page. The page is the longest run of entries whose payload fits
+    ``budget`` bytes. ``next_offset`` continues after the last entry returned, or
+    is None when no matching entry follows it.
+    """
+    matches = [entry for entry in result.entries if contains is None or contains in entry.url]
+    window = matches[offset : offset + limit]
+
+    def payload(count: int) -> dict[str, Any]:
+        after = offset + count
+        next_offset = after if after < len(matches) else None
+        capped = count < len(window)
+        return {
+            "url": result.url,
+            "entries": [entry.model_dump() for entry in window[:count]],
+            "total": len(matches),
+            "offset": offset,
+            "next_offset": next_offset,
+            "truncated": result.truncated or next_offset is not None,
+            "stop_reason": "output_cap" if capped else result.stop_reason,
+        }
+
+    low, high = 0, len(window)
+    while low < high:
+        middle = (low + high + 1) // 2
+        if json_size(payload(middle)) <= budget:
+            low = middle
+        else:
+            high = middle - 1
+    return payload(low)
+
+
+def shape_crawl_page(page: CrawlPage, max_chars: int) -> dict[str, Any]:
+    """Return a crawled page as its JSON object, with content cut to ``max_chars``."""
+    content = page.content[:max_chars]
+    return page.model_dump() | {
+        "content": content,
+        "truncated": page.truncated or len(content) < len(page.content),
     }

@@ -11,6 +11,29 @@ history, so they summarize each release rather than list every change.
 
 ### Added
 
+- MCP `map` and `crawl` tools list a site's URLs and read several of its pages.
+  Both are read-only and open-world, take no `session` argument and borrow one
+  unnamed browser session per call. `map` pages with `offset`, `limit`,
+  `next_offset` and a `contains` filter. `crawl` returns Markdown pages capped at
+  2,000 characters each by default, with `stop_reason`. Both stop before their JSON
+  passes 64 KiB (`output_cap`), refuse private targets unless the server sets
+  `WEBSKRAP_ALLOW_PRIVATE_NET=1`, and report crawl progress per page.
+  Headed and virtual-display calls launch their own browser.
+- `crawl`: `session.crawl()` is an async context manager and iterator of
+  `CrawlPage`, with `stop_reason`. `client.crawl()` returns a `CrawlResult`
+  from a temporary session that refuses downloads, and caps `max_pages` at 1,000
+  and the summed output with `max_total_chars`. The CLI `webskrap crawl` prints
+  one JSON line per page and a final `stop_reason` line. Pages are read breadth
+  first, in scope, under the same robots.txt, private-network and path rules as
+  `map`. Each hop is judged before it is sent, so a refused hop becomes an
+  `off_scope`, `robots` or `private_network` page error.
+- `map`: `client.map()`, `session.map()` and `webskrap map URL` list a site's
+  URLs from robots.txt, its sitemaps (gzip and sitemap indexes included) and
+  the start page's links, in discovery order. Discovery stops at `limit` or
+  `max_seconds`, and `stop_reason` names the cap. Sitemap and robots reads go
+  through a helper page, so every request and redirect hop follows the scope,
+  robots.txt and private-network rules. `client.map()` refuses downloads in
+  its own session.
 - Markdown output: `html_to_markdown()` converts HTML to Markdown, with
   `FetchResult.markdown()` for a fetched page. CLI `fetch --markdown` and MCP
   `fetch`/`stealth_fetch` `markdown=true` return it. The converter keeps the
@@ -20,6 +43,12 @@ history, so they summarize each release rather than list every change.
   `search` `geoip`) sets the profile's timezone and language from the exit IP.
   WebSkrap looks the IP up at `ipinfo.io` through the session's `http://` proxy
   before launch. It implies `profile_mode="locale"`.
+- MCP `fetch`, `stealth_fetch` and `search` refuse navigations, redirects and
+  page requests to private or local hosts. The guard resolves names itself and
+  fails closed. A blocked main-frame hop raises the new `private_network` error
+  (exit status 12). `WEBSKRAP_ALLOW_PRIVATE_NET=1` turns it off. The Python API
+  and CLI leave it off (`SessionConfig.private_net_guard`). `browser_*` sessions
+  still check only the URL they open.
 
 ### Changed
 
@@ -29,6 +58,9 @@ history, so they summarize each release rather than list every change.
   keep cookies and logins. `close --delete-data` deletes a kept profile, and
   `close --keep-data` (MCP `delete_data=false`) keeps any profile for one close.
   `browser list` and `open` report `keep_data`.
+
+- `validate_mcp_url` rejects a host that does not resolve with `navigation`
+  instead of passing it to the browser. `browser_*` tools are affected too.
 
 ### Fixed
 

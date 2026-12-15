@@ -70,6 +70,8 @@ Search uses Bing by default, DuckDuckGo with `engine="ddg"`, or Google with
 webskrap fetch https://example.com --format json
 webskrap fetch https://example.com --stdout --markdown
 webskrap search "example domain" --engine ddg --max-results 10
+webskrap map https://example.com --limit 200
+webskrap crawl https://example.com --max-pages 20 --output text
 webskrap mcp
 ```
 

@@ -167,6 +167,59 @@ Detection draws on Brave's
 notices. WebSkrap also dismisses them. Consent walls with no reject control on
 the first layer (pay-or-consent) are left alone.
 
+## Map a site
+
+`client.map()` lists a site's URLs in a temporary session. It reads robots.txt,
+the sitemaps, then the start page's links, and returns a `MapResult`.
+
+```python
+found = await client.map("https://example.com", limit=500, max_seconds=60)
+for entry in found.entries:
+    print(entry.source, entry.url, entry.lastmod)
+```
+
+`stop_reason` names what ended discovery early: `limit`, `deadline`,
+`documents`, `pending`, `start_off_scope`, `start_robots` or
+`robots_unreachable` (robots.txt could not be read, so nothing was listed). It is
+`None` when discovery finished. `client.map()` refuses downloads in its own session. A
+`session.map()` call keeps the download setting the caller chose.
+
+## Crawl a site
+
+`client.crawl()` reads a site's pages breadth-first in a temporary session and
+returns a `CrawlResult`. Downloads are refused in that session. `max_pages` is
+capped at 1,000 here, and `max_total_chars` caps the summed size of titles,
+contents and error messages.
+
+```python
+result = await client.crawl("https://example.com", max_pages=20, output="text")
+for page in result.pages:
+    print(page.depth, page.url, page.error or len(page.content))
+print(result.stop_reason)
+```
+
+`stop_reason` is `max_pages`, `frontier_empty`, `deadline`, `blocked_streak`,
+`start_off_scope` or `output_cap`. A page that fails becomes a `CrawlPage` with
+`error={"code", "message"}`, and the crawl goes on. A refused link is never
+listed as a page. Links the crawl skips (out of scope, filtered, binary,
+disallowed by robots.txt) are not counted in `max_pages`.
+
+For large crawls, or to handle each page as it arrives, use the session form.
+It has no total cap, and it leaves the session's download behaviour as the
+caller set it:
+
+```python
+session = await client.session("crawl")
+async with session.crawl("https://example.com", max_pages=500) as crawl:
+    async for page in crawl:
+        store(page)
+print(crawl.stop_reason)
+```
+
+Leaving the `async with session.crawl(...)` block ends the crawl, also after a
+`break`, and leaves no tab open. Each crawl keeps its own frontier and robots
+cache. Two crawls on one session share its cookies.
+
 ## FetchResult
 
 `FetchResult` includes:

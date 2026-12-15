@@ -28,13 +28,17 @@ from webskrap.config.search import SearchEngine
 from webskrap.display import VirtualDisplay
 from webskrap.driver import cdp_dom, cdp_setup
 from webskrap.driver.cdp import CDPPage
+from webskrap.driver.cdp_setup import HopGate
 from webskrap.driver.launch import CDPBrowser
 from webskrap.driver.polling import poll
+from webskrap.driver.private_net import PrivateNetGuard
 from webskrap.errors import (
     ErrorCode,
     WebSkrapError,
 )
-from webskrap.scraping.results import FetchResult, Link, SearchResult
+from webskrap.scraping.crawl import Crawl, crawl_options
+from webskrap.scraping.discovery import discover
+from webskrap.scraping.results import FetchResult, Link, MapResult, SearchResult
 from webskrap.scraping.search import parse_results, resolve_redirects, search_url
 from webskrap.security.urls import validate_url
 
@@ -107,6 +111,7 @@ class WebSkrapSession:
         profile: BrowserProfile,
         display: VirtualDisplay | None = None,
         context_id: str | None = None,
+        guard: PrivateNetGuard | None = None,
     ) -> None:
         """Adopt a launched browser; :meth:`WebSkrapClient.session` calls this.
 
@@ -119,6 +124,7 @@ class WebSkrapSession:
         self.profile = profile
         self._display = display
         self._context_id = context_id
+        self.guard = guard
         self._closed = False
 
     async def __aenter__(self) -> WebSkrapSession:
@@ -134,7 +140,7 @@ class WebSkrapSession:
         """Close the session, so a failing block still releases the browser."""
         await self.close()
 
-    async def new_page(self, *, text_only: bool = False) -> CDPPage:
+    async def new_page(self, *, text_only: bool = False, _hops: HopGate | None = None) -> CDPPage:
         """Open a page with the session's profile and policies applied.
 
         With the auto resource policy, text_only skips images, fonts and media.
@@ -151,7 +157,7 @@ class WebSkrapSession:
                         "resource_policy": ResourcePolicy.LITE if text_only else ResourcePolicy.ALL
                     }
                 )
-            await cdp_setup.prepare_page(page, config, self.profile)
+            await cdp_setup.prepare_page(page, config, self.profile, self.guard, _hops)
         except BaseException:
             with CancelScope(shield=True):
                 await self.close_page(page)
@@ -160,6 +166,10 @@ class WebSkrapSession:
 
     async def close_page(self, page: CDPPage) -> None:
         """Close a page from :meth:`new_page`. Idempotent."""
+        if self.guard is not None:
+            self.guard.blocked.pop(page.target_id, None)
+        if self.browser.popups is not None:
+            self.browser.popups.forget(page.target_id)
         with suppress(WebSkrapError):
             await self.browser.connection.send(
                 "Target.closeTarget", {"targetId": page.target_id}, timeout_s=5
@@ -167,16 +177,18 @@ class WebSkrapSession:
 
     @asynccontextmanager
     async def _open_page(
-        self, *, text_only: bool = False
+        self, *, text_only: bool = False, hops: HopGate | None = None
     ) -> AsyncIterator[tuple[CDPPage, EventRecorder]]:
         """Yield a new page that records documents, and close it on exit."""
-        page = await self.new_page(text_only=text_only)
+        page = await self.new_page(text_only=text_only, _hops=hops)
         documents = record_documents(page)
         try:
             yield page, documents
         finally:
             documents.stop()
             with CancelScope(shield=True):
+                if hops is not None:
+                    await hops.close()
                 await self.close_page(page)
 
     async def fetch(
@@ -195,6 +207,7 @@ class WebSkrapSession:
         solve_datadome: bool | None = None,
         solve_perimeterx: bool | None = None,
         solve_recaptcha: bool | None = None,
+        _hops: HopGate | None = None,
     ) -> FetchResult:
         """Open ``url`` in a new page, read it, and close the page.
 
@@ -248,8 +261,9 @@ class WebSkrapSession:
         Raises:
             WebSkrapError: If the session is closed, the readiness selector is
                 blank or invalid (``usage``), a known challenge is detected
-                (``blocked``), the network fails (``navigation``), or a wait
-                runs out (``timeout``).
+                (``blocked``), a main-frame hop reaches a private address under
+                the MCP guard (``private_network``), the network fails
+                (``navigation``), or a wait runs out (``timeout``).
         """
         self._ensure_open()
         url = validate_url(url)
@@ -257,65 +271,216 @@ class WebSkrapSession:
             raise WebSkrapError("ready_selector cannot be blank", code=ErrorCode.USAGE)
         started = time.perf_counter()
         timeout_s = (timeout_ms or self.config.navigation_timeout_ms) / 1000
-        async with self._open_page(text_only=text_only and not screenshot) as (page, documents):
-            deadline = time.monotonic() + timeout_s
-            response = await page.goto(url, wait_until=wait_until, timeout_s=timeout_s)
-            solving = {
-                "solve_cloudflare": _override(solve_cloudflare, self.config.solve_cloudflare),
-                "solve_datadome": _override(solve_datadome, self.config.solve_datadome),
-                "solve_perimeterx": _override(solve_perimeterx, self.config.solve_perimeterx),
-                "solve_recaptcha": _override(solve_recaptcha, self.config.solve_recaptcha),
-            }
-            response = await settle(
-                page, documents, response, wait_until=wait_until, deadline=deadline, **solving
-            )
-            headers = response_headers(response)
-            status = response_status(response)
-            await raise_for_challenge(page, headers, status, deadline=deadline, solving=solving)
-            declined = await self._decline_after_navigation(
-                page, wait_until, decline_cookies=decline_cookies
-            )
-            if ready_selector is not None:
-                await _wait_visible(
-                    page,
-                    ready_selector,
-                    timeout_s=timeout_s,
-                    headers=headers,
-                    status=status,
-                    solving=solving,
+        async with self._open_page(text_only=text_only and not screenshot, hops=_hops) as (
+            page,
+            documents,
+        ):
+            try:
+                deadline = time.monotonic() + timeout_s
+                response = await page.goto(url, wait_until=wait_until, timeout_s=timeout_s)
+                solving = {
+                    "solve_cloudflare": _override(solve_cloudflare, self.config.solve_cloudflare),
+                    "solve_datadome": _override(solve_datadome, self.config.solve_datadome),
+                    "solve_perimeterx": _override(solve_perimeterx, self.config.solve_perimeterx),
+                    "solve_recaptcha": _override(solve_recaptcha, self.config.solve_recaptcha),
+                }
+                response = await settle(
+                    page, documents, response, wait_until=wait_until, deadline=deadline, **solving
                 )
-            await raise_for_challenge(page, headers, status, deadline=deadline, solving=solving)
-            state = await page.evaluate(
-                _EXTRACT_SCRIPT,
-                {
-                    "text_only": text_only,
-                    "max_links": (
-                        max_links if include_links and self.config.java_script_enabled else None
+                headers = response_headers(response)
+                status = response_status(response)
+                await raise_for_challenge(page, headers, status, deadline=deadline, solving=solving)
+                declined = await self._decline_after_navigation(
+                    page, wait_until, decline_cookies=decline_cookies
+                )
+                if ready_selector is not None:
+                    await _wait_visible(
+                        page,
+                        ready_selector,
+                        timeout_s=timeout_s,
+                        headers=headers,
+                        status=status,
+                        solving=solving,
+                    )
+                await raise_for_challenge(page, headers, status, deadline=deadline, solving=solving)
+                state = await page.evaluate(
+                    _EXTRACT_SCRIPT,
+                    {
+                        "text_only": text_only,
+                        "max_links": (max_links if include_links else None),
+                    },
+                )
+                screenshot_path = await _maybe_screenshot(page, screenshot)
+                cookies = await self.cookies()
+                self._raise_if_refused(page, _hops)
+                return FetchResult(
+                    url=url,
+                    final_url=(
+                        response.get("url", url)
+                        if state["url"] == "chrome-error://chromewebdata/"
+                        else state["url"]
                     ),
-                },
-            )
-            screenshot_path = await _maybe_screenshot(page, screenshot)
-            cookies = await self.cookies()
-            return FetchResult(
-                url=url,
-                final_url=(
-                    response.get("url", url)
-                    if state["url"] == "chrome-error://chromewebdata/"
-                    else state["url"]
-                ),
-                status=status,
-                ok=_http_ok(status),
-                headers=headers,
-                text=state["text"],
-                text_only=text_only,
-                title=state["title"],
-                cookies=cookies,
-                timings={"elapsed_ms": (time.perf_counter() - started) * 1000},
-                screenshot_path=screenshot_path,
-                cookie_notice_declined=declined,
-                links=[Link(**link) for link in state["links"]],
-                links_total=state["links_total"],
-            )
+                    status=status,
+                    ok=_http_ok(status),
+                    headers=headers,
+                    text=state["text"],
+                    text_only=text_only,
+                    title=state["title"],
+                    cookies=cookies,
+                    timings={"elapsed_ms": (time.perf_counter() - started) * 1000},
+                    screenshot_path=screenshot_path,
+                    cookie_notice_declined=declined,
+                    links=[Link(**link) for link in state["links"]],
+                    links_total=state["links_total"],
+                )
+            except Exception as exc:
+                if not (isinstance(exc, WebSkrapError) and exc.code is ErrorCode.PRIVATE_NETWORK):
+                    self._raise_if_refused(page, _hops, exc)
+                raise
+
+    def _raise_if_refused(
+        self, page: CDPPage, hops: HopGate | None, cause: BaseException | None = None
+    ) -> None:
+        """Raise when the page's main frame reached a refused host or hop.
+
+        ``cause`` is the exception the fetch was already failing with, if any.
+        """
+        if self.guard is not None and (url := self.guard.blocked.get(page.target_id)):
+            msg = f"navigation to a private or local address was blocked: {url}"
+            raise WebSkrapError(msg, code=ErrorCode.PRIVATE_NETWORK) from cause
+        if hops is None or hops.refusal is None:
+            return
+        if hops.refusal == "private_network":
+            raise WebSkrapError(
+                "navigation to a private or local address was blocked",
+                code=ErrorCode.PRIVATE_NETWORK,
+            ) from cause
+        msg = f"navigation was refused: {hops.refusal}"
+        raise WebSkrapError(msg, code=ErrorCode.NAVIGATION) from cause
+
+    async def map(
+        self,
+        url: str,
+        *,
+        limit: int = 5000,
+        include_subdomains: bool = False,
+        sitemap: bool = True,
+        page_links: bool = True,
+        max_seconds: float | None = None,
+    ) -> MapResult:
+        """List the URLs of ``url``'s site from its robots.txt, sitemaps and links.
+
+        Fetches robots.txt, then the sitemaps it names, then loads ``url`` once for
+        its links. Only when robots.txt names no sitemap does it try
+        ``/sitemap.xml`` and then ``/sitemap_index.xml``, after the page links.
+        Only the start page is loaded; no other page is. Every request follows the
+        robots.txt rules of its origin and stays in scope. Entries that robots.txt
+        disallows are still listed.
+
+        Args:
+            url: Start URL, http or https.
+            limit: Most entries to return; discovery stops there with ``limit``.
+            include_subdomains: Also keep hosts under the start host.
+            sitemap: Read the site's sitemaps.
+            page_links: Load the start page and list its links.
+            max_seconds: One deadline over every read. When it passes, the entries
+                found so far are returned with ``stop_reason="deadline"``.
+
+        Returns:
+            A :class:`~webskrap.scraping.results.MapResult`, in discovery order.
+
+        Raises:
+            WebSkrapError: If the session is closed, the URL or ``limit`` is
+                unusable (``usage``), or the start page is refused under the MCP
+                private-network guard (``private_network``).
+        """
+        self._ensure_open()
+        return await discover(
+            self,
+            url,
+            limit=limit,
+            include_subdomains=include_subdomains,
+            sitemap=sitemap,
+            page_links=page_links,
+            max_seconds=max_seconds,
+        )
+
+    def crawl(
+        self,
+        url: str,
+        *,
+        max_pages: int = 50,
+        max_depth: int = 2,
+        include_paths: tuple[str, ...] | list[str] = (),
+        exclude_paths: tuple[str, ...] | list[str] = (),
+        include_subdomains: bool = False,
+        respect_robots: bool = True,
+        output: str = "markdown",
+        max_seconds: float | None = None,
+        wait_until: WaitUntil = "domcontentloaded",
+        timeout_ms: float | None = None,
+        ready_selector: str | None = None,
+    ) -> Crawl:
+        """Return a crawl of ``url``'s site, to be used as an async context manager.
+
+        Pages are read one at a time, breadth-first by depth. Each link is
+        followed only when it is in scope, passes the path filters, is not a
+        binary file and is allowed by robots.txt of its origin. Each page is
+        read with :meth:`fetch`, so consent notices, challenges and the private
+        network guard apply to every page.
+
+        Use it as ``async with session.crawl(url) as crawl: async for page in
+        crawl: ...``. Leaving the block ends the crawl, also after a ``break``, and
+        leaves no tab open. ``crawl.stop_reason`` names why the crawl ended.
+        Crawls on one session share cookies but not their frontier or robots
+        cache. The session's download behaviour is unchanged.
+
+        Args:
+            url: Start URL, http or https.
+            max_pages: Most pages to attempt. Skipped links do not count.
+            max_depth: Most link hops from the start page.
+            include_paths: Crawl only paths under these prefixes.
+            exclude_paths: Skip paths under these prefixes; wins over include.
+            include_subdomains: Also crawl hosts under the start host.
+            respect_robots: Obey robots.txt rules and Crawl-delay (capped at 30 s).
+            output: ``"markdown"``, ``"text"`` or ``"html"`` page content.
+            max_seconds: One deadline over robots reads, delays and pages.
+            wait_until: Load state to wait for on each page.
+            timeout_ms: Navigation timeout for each page.
+            ready_selector: Optional CSS selector or ref that must be visible.
+
+        Returns:
+            A :class:`~webskrap.scraping.crawl.Crawl`.
+
+        Raises:
+            WebSkrapError: If the session is closed or an argument is out of range
+                (``usage``).
+        """
+        self._ensure_open()
+        return Crawl(
+            self,
+            crawl_options(
+                url,
+                max_pages=max_pages,
+                max_depth=max_depth,
+                include_paths=include_paths,
+                exclude_paths=exclude_paths,
+                include_subdomains=include_subdomains,
+                respect_robots=respect_robots,
+                output=output,
+                max_seconds=max_seconds,
+                wait_until=wait_until,
+                timeout_ms=timeout_ms,
+                ready_selector=ready_selector,
+            ),
+        )
+
+    async def _deny_downloads(self) -> None:
+        """Refuse downloads in this session's context, or the default context when it has none."""
+        params: dict[str, Any] = {"behavior": "deny"}
+        if self._context_id is not None:
+            params["browserContextId"] = self._context_id
+        await self.browser.connection.send("Browser.setDownloadBehavior", params)
 
     async def search(
         self,

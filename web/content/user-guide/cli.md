@@ -91,6 +91,43 @@ A `blocked` failure (exit 11) means the engine served a bot challenge instead of
 results. Switch engine, reuse `--user-data-dir`, or change the exit IP. Nothing
 is retried.
 
+## Map a site
+
+```bash
+webskrap map https://example.com --limit 200
+webskrap map https://example.com --no-page-links --max-seconds 30
+```
+
+`map` lists a site's URLs without loading every page. It reads `robots.txt`,
+then the sitemaps it names, then loads the start page once for its links. Only
+when `robots.txt` names no sitemap does it try `/sitemap.xml` and then
+`/sitemap_index.xml`, after the links. A Crawl-delay is honored between its
+requests. It prints one JSON object: `entries`
+(each with `url`, `source` and `lastmod`), `total`, `truncated` and
+`stop_reason` (`robots_unreachable` when robots.txt could not be read).
+`--no-sitemap` and `--no-page-links` skip one source. Entries
+that robots.txt disallows are still listed. `map` refuses downloads in the
+browser it starts.
+
+## Crawl a site
+
+```bash
+webskrap crawl https://example.com --max-pages 20 --max-depth 2
+webskrap crawl https://example.com/docs --include-path /docs --exclude-path /docs/archive --output text
+```
+
+`crawl` reads pages breadth-first, depth by depth, and prints one JSON object
+per line as each page finishes, then one line with `stop_reason`. A page line has
+`url`, `final_url`, `depth`, `status`, `title`, `content`, `truncated` and
+`error` (`code` and `message`, or null). `--output` picks `markdown` (the default),
+`text` or `html`. `--max-chars` cuts each page's content and sets `truncated`.
+Links are followed only when they stay in scope, pass the path filters, are not
+binary files and robots.txt allows them. `--ignore-robots` turns robots.txt off.
+The command exits 0 when at least one page was read. Otherwise it exits with
+the status of the failure kind (for example 11 for `blocked`), or 4 when the
+kinds differ. Each page opens its own tab, and the crawl ends when the command
+does.
+
 ## Text and stdout
 
 Print the fetched content to stdout:
@@ -309,6 +346,7 @@ status names the kind of failure, and JSON carries the same name in `code`:
 | 9    | `stale_ref`           |
 | 10   | `path_rejected`       |
 | 11   | `blocked`             |
+| 12   | `private_network`     |
 
 `open URL` and `goto` take `--decline-cookies` and the four `--solve-*` flags.
 For a checkbox inside a form, `webskrap browser solve-captcha` clicks it and
