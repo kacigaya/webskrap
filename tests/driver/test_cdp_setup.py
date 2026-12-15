@@ -86,6 +86,7 @@ class _FakeBrowser:
     def __init__(self) -> None:
         self.connection = _FakeConnection()
         self.page = _FakePage(self.connection)
+        self.popups = None
 
     async def new_page(self, *, context_id: str | None = None) -> _FakePage:
         return self.page
