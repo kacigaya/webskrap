@@ -416,3 +416,36 @@ async def test_crawl_reads_a_local_site_through_the_tool(monkeypatch: pytest.Mon
     assert "# Heading Home" in result["pages"][0]["content"]
     assert all(page["error"] is None for page in result["pages"])
     assert ctx.report_progress.await_count == 4
+
+
+@pytest.mark.parametrize("tool", [mcp_server.map_site, mcp_server.crawl_site])
+@pytest.mark.parametrize("value", [float("nan"), float("inf")])
+def test_site_tools_reject_non_finite_deadlines(site: _Site, tool: Any, value: float) -> None:
+    with pytest.raises(WebSkrapError, match="finite") as caught:
+        asyncio.run(tool(SITE, max_seconds=value, ctx=site.ctx))
+    assert caught.value.code is ErrorCode.USAGE
+    assert site.borrows == []
+
+
+@pytest.mark.parametrize("tool", [mcp_server.map_site, mcp_server.crawl_site])
+def test_site_tools_do_not_echo_an_overlong_url(site: _Site, tool: Any) -> None:
+    url = SITE + "x" * 70_000
+    with pytest.raises(WebSkrapError) as caught:
+        asyncio.run(tool(url, ctx=site.ctx))
+    assert caught.value.code is ErrorCode.USAGE
+    assert len(str(caught.value)) < 200
+    assert site.borrows == []
+
+
+@pytest.mark.parametrize("tool", [mcp_server.map_site, mcp_server.crawl_site])
+@pytest.mark.parametrize("url", ["data:text/html,hi", "about:blank"])
+def test_site_tools_reject_non_web_urls_before_borrowing(site: _Site, tool: Any, url: str) -> None:
+    with pytest.raises(WebSkrapError) as caught:
+        asyncio.run(tool(url, ctx=site.ctx))
+    assert caught.value.code is ErrorCode.USAGE
+    assert site.borrows == []
+
+
+def test_output_budget_counts_the_text_copy_the_sdk_sends() -> None:
+    value = {"pages": [{"content": "a" * 1000}]}
+    assert json_size(value) > 2 * 1000

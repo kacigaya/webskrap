@@ -10,6 +10,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import math
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager, suppress
 from importlib import resources
@@ -73,6 +74,7 @@ from webskrap.scraping.results import (
     shape_search_result,
 )
 from webskrap.scraping.session import WebSkrapSession
+from webskrap.scraping.site_urls import normalize
 from webskrap.security.paths import resolve_mcp_profile_path
 from webskrap.security.urls import private_net_allowed, validate_mcp_url
 
@@ -83,6 +85,7 @@ MAX_CRAWL_PAGES = 25
 MAX_CRAWL_CHARS = 8_000
 MAX_SITE_SECONDS = 300
 SITE_OUTPUT_BYTES = 64 * 1024
+MAX_SITE_URL_CHARS = 2048
 
 
 INSTRUCTIONS = """WebSkrap drives real Chromium over its own CDP client (no Playwright).
@@ -613,10 +616,23 @@ async def search(
 
 
 def _bounded(value: float, *, name: str, low: float, high: float) -> float:
-    """Reject a value below ``low`` and clamp one above ``high``."""
+    """Reject a non-finite value or one below ``low``, and clamp one above ``high``."""
+    if not math.isfinite(value):
+        raise WebSkrapError(f"{name} must be a finite number", code=ErrorCode.USAGE)
     if value < low:
         raise WebSkrapError(f"{name} must be at least {low:g}", code=ErrorCode.USAGE)
     return min(value, high)
+
+
+async def _site_url(url: str) -> str:
+    """Check a map or crawl start URL before any browser is borrowed."""
+    if len(url) > MAX_SITE_URL_CHARS:
+        msg = f"url is longer than {MAX_SITE_URL_CHARS:,} characters"
+        raise WebSkrapError(msg, code=ErrorCode.USAGE)
+    url = await validate_mcp_url(url)
+    if normalize(url) is None:
+        raise WebSkrapError("url must be an http or https URL", code=ErrorCode.USAGE)
+    return url
 
 
 def _site_config(
@@ -696,8 +712,8 @@ async def map_site(
     Entries that robots.txt disallows are still listed. Discovery stops at
     5,000 URLs or max_seconds, then ``contains`` filters the list and
     ``offset`` and ``limit`` page it. Pass ``next_offset`` back as ``offset``
-    to read on. The page also stops before its JSON passes 64 KiB, and
-    ``stop_reason`` says why.
+    to read on. The page also stops before the result (structured JSON plus
+    its text copy) passes 64 KiB, and ``stop_reason`` says why.
 
     Each call launches its own browser when virtual_display or headless=False
     is set, which costs seconds. Headless calls share pooled Chromium.
@@ -721,7 +737,7 @@ async def map_site(
         ctx: Server-injected request context.
     """
     with _tool_errors():
-        url = await validate_mcp_url(url)
+        url = await _site_url(url)
         limit = int(_bounded(limit, name="limit", low=1, high=MAX_MAP_ENTRIES))
         if offset < 0:
             raise WebSkrapError("offset must be 0 or more", code=ErrorCode.USAGE)
@@ -788,8 +804,9 @@ async def crawl_site(
     applies to every page. Pages are read one at a time. Each page returns
     ``content`` cut to max_chars, with ``truncated`` set when it was cut. The
     crawl stops at max_pages, the frontier, max_seconds, a streak of blocked
-    pages, or when the next page would pass 64 KiB of JSON (``stop_reason``
-    ``output_cap``). Failed pages return an ``error`` with a code.
+    pages, or when the next page would take the result (structured JSON plus
+    its text copy) past 64 KiB (``stop_reason`` ``output_cap``). Failed pages
+    return an ``error`` with a code.
 
     Each call launches its own browser when virtual_display or headless=False
     is set, which costs seconds. Headless calls share pooled Chromium. Crawl
@@ -815,7 +832,7 @@ async def crawl_site(
         ctx: Server-injected request context; reports progress per page.
     """
     with _tool_errors():
-        url = await validate_mcp_url(url)
+        url = await _site_url(url)
         max_pages = int(_bounded(max_pages, name="max_pages", low=1, high=MAX_CRAWL_PAGES))
         max_chars = int(_bounded(max_chars, name="max_chars", low=0, high=MAX_CRAWL_CHARS))
         max_seconds = _bounded(max_seconds, name="max_seconds", low=1, high=MAX_SITE_SECONDS)

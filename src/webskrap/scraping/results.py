@@ -285,8 +285,14 @@ class CrawlResult(BaseModel):
 
 
 def json_size(value: Any) -> int:
-    """Return the UTF-8 size of ``value`` as JSON, the budget MCP payloads count against."""
-    return len(json.dumps(value, ensure_ascii=False).encode("utf-8"))
+    """Return the UTF-8 bytes an MCP tool result of ``value`` takes.
+
+    The SDK sends the structured JSON and an indented text copy of it, so both
+    count against the budget.
+    """
+    compact = json.dumps(value, ensure_ascii=False)
+    indented = json.dumps(value, ensure_ascii=False, indent=2)
+    return len(compact.encode("utf-8")) + len(indented.encode("utf-8"))
 
 
 def shape_map_result(
