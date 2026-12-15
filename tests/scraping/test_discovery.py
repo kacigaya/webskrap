@@ -74,9 +74,12 @@ async def _map(session: _Session, url: str = "https://site.test/", **options: An
     [
         (_robots("User-agent: *\nDisallow: /x\n"), False),
         (Resource(status=404, content_type="text/plain"), True),
-        (Resource(status=403, content_type="text/plain"), True),
+        (Resource(status=404, content_type="text/html", body=b"<html>"), True),
+        (Resource(status=403, content_type="text/plain"), False),
+        (Resource(status=429, content_type="text/plain"), False),
         (Resource(status=500, content_type="text/plain"), False),
-        (Resource(status=200, content_type="text/html", body=b"<html>"), False),
+        (Resource(status=503, content_type="text/html", body=b"<html>"), False),
+        (Resource(status=200, content_type="text/html", body=b"<html>"), True),
         (
             Resource(status=200, content_type="text/plain", headers={"cf-mitigated": "challenge"}),
             False,

@@ -78,6 +78,8 @@ _WORKER_TYPES = _BROWSER_WORKER_TYPES | {"worker"}
 _BLANK_PAGE = base64.b64encode(b"<!doctype html><title></title>").decode()
 _background: set[asyncio.Task[None]] = set()
 
+#: Requests a page's own script makes; a helper page with a check lets only these through.
+_SCRIPTED_REQUESTS = frozenset({"XHR", "Fetch"})
 #: Judges one request URL: None allows it, otherwise returns a refusal code.
 HopJudge = Callable[[str], Awaitable[str | None]]
 
@@ -659,17 +661,21 @@ async def served_page(
 
         def on_paused(params: dict[str, Any]) -> None:
             nonlocal served
-            is_document = (
-                params.get("resourceType") == "Document" and params.get("frameId") == page.target_id
-            )
+            kind = params.get("resourceType")
+            is_document = kind == "Document" and params.get("frameId") == page.target_id
             if check is None or (is_document and not served):
                 served = True
                 reply = {"requestId": params["requestId"], "responseCode": 200, "body": _BLANK_PAGE}
                 _spawn(
                     _send_quietly(page.connection, page.session_id, "Fetch.fulfillRequest", reply)
                 )
-            else:
+            elif kind in _SCRIPTED_REQUESTS:
                 _spawn(_check_request(page.connection, page.session_id, check, params))
+            else:
+                refused = {"requestId": params["requestId"], "errorReason": "BlockedByClient"}
+                _spawn(
+                    _send_quietly(page.connection, page.session_id, "Fetch.failRequest", refused)
+                )
 
         page.connection.on("Fetch.requestPaused", on_paused, session_id=page.session_id)
         enable: dict[str, Any] = {"patterns": [{"urlPattern": "*"}]}

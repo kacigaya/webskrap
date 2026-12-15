@@ -24,6 +24,8 @@ MAX_FIELD_CHARS = 2048
 MAX_RAW_FIELD_CHARS = 4 * MAX_FIELD_CHARS
 _GZIP_MAGIC = b"\x1f\x8b"
 _GZIP_WBITS = 31
+_GZIP_CHUNK = 1 << 16
+MAX_GZIP_MEMBERS = 1000
 _XML_ENTITIES = {"amp": "&", "lt": "<", "gt": ">", "quot": '"', "apos": "'"}
 _ENTRY_TAGS = frozenset({"url", "sitemap"})
 _FIELD_TAGS = frozenset({"loc", "lastmod"})
@@ -121,8 +123,8 @@ class SitemapParser(HTMLParser):
         name = _local_name(tag)
         for index in range(len(self._stack) - 1, -1, -1):
             if self._stack[index].name == name:
-                while len(self._stack) > index:
-                    self._close(self._stack.pop())
+                del self._stack[index + 1 :]
+                self._close(self._stack.pop())
                 return
 
     def handle_data(self, data: str) -> None:
@@ -203,33 +205,43 @@ def decompress(data: bytes, budget: int) -> bytes:
 
     Raises:
         ValueError: If the output exceeds ``budget``, the gzip stream is
-            truncated or malformed, or input is left when the budget is zero.
+            truncated or malformed, input is left when the budget is zero, or
+            there are more than ``MAX_GZIP_MEMBERS`` members.
     """
     if not data.startswith(_GZIP_MAGIC):
         if len(data) > budget:
             msg = "document exceeds the decompressed size budget"
             raise ValueError(msg)
         return data
+    view = memoryview(data)
     chunks: list[bytes] = []
     remaining = budget
-    rest = data
-    while rest:
-        member = zlib.decompressobj(_GZIP_WBITS)
-        pending = rest
-        try:
-            while pending and not member.eof:
-                if remaining <= 0:
-                    msg = "decompressed document exceeds the size budget"
-                    raise ValueError(msg)
-                chunk = member.decompress(pending, remaining)
-                chunks.append(chunk)
-                remaining -= len(chunk)
-                pending = member.unconsumed_tail
-        except zlib.error as exc:
-            msg = f"malformed gzip data: {exc}"
-            raise ValueError(msg) from exc
-        if not member.eof:
-            msg = "truncated gzip stream"
+    position = 0
+    members = 0
+    while position < len(view):
+        members += 1
+        if members > MAX_GZIP_MEMBERS:
+            msg = "gzip document has too many members"
             raise ValueError(msg)
-        rest = member.unused_data
+        member = zlib.decompressobj(_GZIP_WBITS)
+        pending: bytes | memoryview = b""
+        while not member.eof:
+            if not pending:
+                if position >= len(view):
+                    msg = "truncated gzip stream"
+                    raise ValueError(msg)
+                pending = view[position : position + _GZIP_CHUNK]
+                position += len(pending)
+            if remaining <= 0:
+                msg = "decompressed document exceeds the size budget"
+                raise ValueError(msg)
+            try:
+                chunk = member.decompress(pending, remaining)
+            except zlib.error as exc:
+                msg = f"malformed gzip data: {exc}"
+                raise ValueError(msg) from exc
+            chunks.append(chunk)
+            remaining -= len(chunk)
+            pending = member.unconsumed_tail
+        position -= len(member.unused_data)
     return b"".join(chunks)

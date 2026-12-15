@@ -23,8 +23,15 @@ def _decode_unreserved(match: re.Match[str]) -> str:
     return char if char in _UNRESERVED else f"%{match.group(1).upper()}"
 
 
+def _encode_non_ascii(text: str) -> str:
+    return "".join(
+        char if char.isascii() else "".join(f"%{byte:02X}" for byte in char.encode("utf-8"))
+        for char in text
+    )
+
+
 def _normalize(text: str) -> str:
-    return _ESCAPE.sub(_decode_unreserved, text)
+    return _ESCAPE.sub(_decode_unreserved, _encode_non_ascii(text))
 
 
 def _matches(pattern: str, path: str) -> bool:
