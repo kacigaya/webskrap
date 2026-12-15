@@ -11,6 +11,14 @@ history, so they summarize each release rather than list every change.
 
 ### Added
 
+- MCP `map` and `crawl` tools list a site's URLs and read several of its pages.
+  Both are read-only and open-world, take no `session` argument and borrow one
+  unnamed browser session per call. `map` pages with `offset`, `limit`,
+  `next_offset` and a `contains` filter. `crawl` returns Markdown pages capped at
+  2,000 characters each by default, with `stop_reason`. Both stop before their JSON
+  passes 64 KiB (`output_cap`), refuse private targets unless the server sets
+  `WEBSKRAP_ALLOW_PRIVATE_NET=1`, and report crawl progress per page.
+  Headed and virtual-display calls launch their own browser.
 - `crawl`: `session.crawl()` is an async context manager and iterator of
   `CrawlPage`, with `stop_reason`. `client.crawl()` returns a `CrawlResult`
   from a temporary session that refuses downloads, and caps `max_pages` at 1,000

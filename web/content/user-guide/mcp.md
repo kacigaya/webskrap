@@ -62,6 +62,8 @@ python -m webskrap.interfaces.mcp_server
 | `stealth_fetch` | Same stealth path with finer fingerprint/WebRTC/UA controls. |
 | `fetch_session_close` | Close an idle warm fetch session; persistent profile files survive. |
 | `search` | Find URLs for a query on Bing (default) or DuckDuckGo, with the `stealth_fetch` stealth controls. |
+| `map` | List one site's URLs from robots.txt, its sitemaps and the start page's links, paged with `next_offset`. |
+| `crawl` | Read several pages of one site breadth-first, as Markdown by default, within page and total caps. |
 | `doctor` | Check that Chromium can launch, and report fingerprint gaps with native fixes. |
 | `browser_open` | Start (or reuse) a persistent browser session with no visible window. |
 | `browser_goto` | Navigate the session's current page. |
@@ -92,6 +94,35 @@ strategy that worked in `cookie_notice_declined`. A page with no consent
 platform signal adds about 500 ms. A page that loads one can wait up to 2
 seconds for its notice. Pass `decline_cookies: false` to leave the notice in
 place.
+
+## Map and crawl
+
+`map` lists a site's URLs. It reads robots.txt, the sitemaps it names (or
+`/sitemap.xml`, then `/sitemap_index.xml`) and the start page's links. It loads
+no other page. Each call repeats discovery, so a later page can differ if the
+site changed. Discovery runs to 5,000 URLs or `max_seconds` (default 60, at most
+300). Then `contains` keeps the URLs with that substring, and `offset` and
+`limit` (default 200, at most 5,000) pick the page. Pass `next_offset` back as
+`offset`. A page also stops before its JSON passes 64 KiB, and `stop_reason`
+reports `output_cap`.
+
+`crawl` reads pages of one site, breadth-first, one at a time. It follows
+in-scope links up to `max_depth` (default 2) and `max_pages` (default 10, at
+most 25). `include_paths` and `exclude_paths` filter by path prefix, and
+`respect_robots` (default on) obeys robots.txt. Each page returns `content` as
+Markdown (`output`: `markdown`, `text` or `html`), cut to `max_chars` (default
+2,000, at most 8,000) with `truncated` set. The crawl stops at `max_seconds`
+(default 120, at most 300), a streak of blocked pages, or when the next page
+would pass 64 KiB of JSON (`output_cap`). Progress is reported per page.
+
+Both tools hold one browser session for the whole call and take the same
+`channel`, `headless`, `virtual_display`, `profile_mode` and `geoip` options as
+`stealth_fetch`. Values above a cap are clamped to it. Values below the minimum
+are a usage error. Both refuse private targets unless the server sets
+`WEBSKRAP_ALLOW_PRIVATE_NET=1`. Headed and virtual-display calls launch a new
+browser each time, which costs seconds. Downloads are not refused yet in these
+sessions, so a link that serves a file may save it to the browser's download
+folder.
 
 ## Tool arguments
 

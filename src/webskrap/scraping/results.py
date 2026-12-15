@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 from typing import Any, Literal
 
@@ -281,3 +282,54 @@ class CrawlResult(BaseModel):
 
     pages: list[CrawlPage] = Field(default_factory=list)
     stop_reason: str
+
+
+def json_size(value: Any) -> int:
+    """Return the UTF-8 size of ``value`` as JSON, the budget MCP payloads count against."""
+    return len(json.dumps(value, ensure_ascii=False).encode("utf-8"))
+
+
+def shape_map_result(
+    result: MapResult, *, contains: str | None, offset: int, limit: int, budget: int
+) -> dict[str, Any]:
+    """Filter, window and fit a map into the JSON payload the MCP ``map`` tool returns.
+
+    ``contains`` keeps the URLs with that substring, then ``offset`` and ``limit``
+    pick the page. The page is the longest run of entries whose payload fits
+    ``budget`` bytes. ``next_offset`` continues after the last entry returned, or
+    is None when no matching entry follows it.
+    """
+    matches = [entry for entry in result.entries if contains is None or contains in entry.url]
+    window = matches[offset : offset + limit]
+
+    def payload(count: int) -> dict[str, Any]:
+        after = offset + count
+        next_offset = after if after < len(matches) else None
+        capped = count < len(window)
+        return {
+            "url": result.url,
+            "entries": [entry.model_dump() for entry in window[:count]],
+            "total": len(matches),
+            "offset": offset,
+            "next_offset": next_offset,
+            "truncated": result.truncated or next_offset is not None,
+            "stop_reason": "output_cap" if capped else result.stop_reason,
+        }
+
+    low, high = 0, len(window)
+    while low < high:
+        middle = (low + high + 1) // 2
+        if json_size(payload(middle)) <= budget:
+            low = middle
+        else:
+            high = middle - 1
+    return payload(low)
+
+
+def shape_crawl_page(page: CrawlPage, max_chars: int) -> dict[str, Any]:
+    """Return a crawled page as its JSON object, with content cut to ``max_chars``."""
+    content = page.content[:max_chars]
+    return page.model_dump() | {
+        "content": content,
+        "truncated": page.truncated or len(content) < len(page.content),
+    }

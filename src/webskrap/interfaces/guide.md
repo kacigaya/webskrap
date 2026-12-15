@@ -8,6 +8,8 @@
 | Read one page | `stealth_fetch` (preferred) or `fetch` |
 | Read a page and follow its links | `stealth_fetch` with `include_links=true` |
 | Read a long page | `stealth_fetch`, then repeat with `offset=next_text_offset` |
+| List a site's URLs | `map`, then page with `next_offset`; filter with `contains` |
+| Read several pages of one site | `crawl`, Markdown per page, capped in total |
 | Release a warm fetch session | `fetch_session_close` |
 | Click, type, log in, multi-step flow | `browser_open` -> `browser_snapshot` -> `browser_interact` -> `browser_wait_for` |
 | See and interact with visual targets | `browser_open` -> `browser_view` -> `browser_mouse` |
@@ -19,6 +21,11 @@ to reach for by default. Unnamed headless fetches with matching browser settings
 can share Chromium while they overlap. Each gets its own cookies and storage.
 Headed and virtual-display fetches use separate browsers. An explicit
 `user_data_dir` uses a separate browser and keeps its on-disk state.
+
+`map` and `crawl` take one unnamed session per call. Headless calls share pooled
+Chromium, and each call gets a fresh context, so no cookies or crawl state carry
+over. A headed or virtual-display call launches its own browser, which costs
+seconds. They take no `session` argument.
 
 For repeated extraction, pass `session="crawl"` to either fetch tool. The
 browser stays warm and cookies/storage are shared within that name.
@@ -273,6 +280,8 @@ or a live desktop stream. Headless rendering needs no Xvfb.
 | `browser_screenshot` | `url`, `title`, `path`, and `clip` with `target` |
 | `browser_close` | `closed` |
 | `browser_list` | `sessions` |
+| `map` | `url`, `entries` (`url`, `source`, `lastmod`), `total`, `offset`, `next_offset`, `truncated`, `stop_reason` |
+| `crawl` | `pages` (`url`, `final_url`, `depth`, `status`, `title`, `content`, `truncated`, `error`), `stop_reason` |
 | `browser_tabs` | `tabs` (`index`, `url`, `title`, `current`); `new` with a `url` adds `status`, `url`, `title` |
 
 ## Cost
@@ -287,6 +296,9 @@ or a live desktop stream. Headless rendering needs no Xvfb.
 | `depth` | Defaults to 6; use null for unlimited snapshot depth. |
 | `include_links=false` | On by default; links cost more than the text on some pages. |
 | `max_results` | A search returns 10 hits by default; `hits_total` says how many the page had. |
+| `limit` (`map`) | 200 URLs per page, at most 5,000. Discovery always runs to 5,000 URLs or `max_seconds`. |
+| `max_pages` (`crawl`) | 10 pages by default, at most 25. `max_chars` per page defaults to 2,000, at most 8,000. |
+| Output cap | `map` and `crawl` stop before their JSON passes 64 KiB and report `stop_reason: output_cap`. |
 
 ## When it fails
 
@@ -313,8 +325,8 @@ environment variable and never a tool argument, so a page cannot argue a model
 into disabling it. The only CAPTCHA handling is the opt-in Turnstile click, DataDome slider drag, HUMAN Press & Hold and reCAPTCHA/hCaptcha checkbox click; no
 login-wall bypass. Use it responsibly.
 
-`fetch`, `stealth_fetch` and `search` refuse private and local targets unless the
-server runs with `WEBSKRAP_ALLOW_PRIVATE_NET=1`. The guard judges each host by
+`fetch`, `stealth_fetch`, `search`, `map` and `crawl` refuse private and local targets
+unless the server runs with `WEBSKRAP_ALLOW_PRIVATE_NET=1`. The guard judges each host by
 the addresses it resolves to. It judges every page navigation and redirect. On
 Chromium builds without Local Network Access, it also judges every request of the
 page, its iframes and workers. On Chrome 158 and later, Chromium blocks the other

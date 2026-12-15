@@ -60,6 +60,8 @@ changes its page, refresh that engine's fixture and fix that one extractor.
 | --- | --- | --- | --- |
 | Fetch one known URL | `client.fetch()` | `webskrap fetch` | `stealth_fetch` |
 | Find URLs for a query | `client.search()` | `webskrap search` | `search` |
+| List a site's URLs | `client.map()` | `webskrap map` | `map` |
+| Read several pages of one site | `client.crawl()` or `session.crawl()` | `webskrap crawl` | `crawl` |
 | Preserve cookies or storage | `client.session()` | `webskrap browser open` | `browser_open` |
 | See a rendered page or interact with canvas | `browser_session.view()` on a session page | `webskrap browser view` and `mouse` | `browser_view` and `browser_mouse` |
 | Let a person watch or drive a session | Not public | `webskrap browser watch` | `browser_watch` |
