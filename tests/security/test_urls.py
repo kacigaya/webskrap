@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import socket
+import time
 
 import pytest
 
@@ -183,3 +184,29 @@ def test_private_network_resolves_decoded_public_hostname(monkeypatch: pytest.Mo
     url = "https://%65xample.com/path%20name"
     assert asyncio.run(validate_mcp_url(url)) == url
     assert hosts == ["example.com"]
+
+
+def test_mcp_resolution_past_its_deadline_fails_closed_as_navigation(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delenv(PRIVATE_NET_ENV, raising=False)
+    monkeypatch.setattr("webskrap.security.urls.RESOLVE_TIMEOUT_S", 0.05)
+
+    def stalled(hostname: str) -> list[str]:
+        time.sleep(0.5)
+        return ["93.184.216.34"]
+
+    monkeypatch.setattr("webskrap.security.urls._resolved_addresses", stalled)
+
+    with pytest.raises(WebSkrapError, match="host did not resolve") as caught:
+        asyncio.run(validate_mcp_url("https://slow.example/"))
+    assert caught.value.code is ErrorCode.NAVIGATION
+
+
+def test_mcp_resolution_with_no_answers_fails_closed(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv(PRIVATE_NET_ENV, raising=False)
+    monkeypatch.setattr("webskrap.security.urls._resolved_addresses", lambda _host: [])
+
+    with pytest.raises(WebSkrapError, match="host did not resolve") as caught:
+        asyncio.run(validate_mcp_url("https://empty.example/"))
+    assert caught.value.code is ErrorCode.NAVIGATION

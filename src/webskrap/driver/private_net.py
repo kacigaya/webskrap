@@ -19,9 +19,9 @@ from enum import StrEnum
 from urllib.parse import unquote, urlsplit
 
 from webskrap.config.models import SessionConfig
-from webskrap.security.urls import host_is_blocked_literal, is_public_address
+from webskrap.security.urls import RESOLVE_TIMEOUT_S, host_is_blocked_literal, is_public_address
 
-LOOKUP_TIMEOUT_S = 2.0
+LOOKUP_TIMEOUT_S = RESOLVE_TIMEOUT_S
 CACHE_TTL_S = 60.0
 MAX_CACHED_HOSTS = 1024
 LOCAL_NETWORK_ACCESS_MIN_MAJOR = 158
@@ -41,10 +41,12 @@ def isolation_for(config: SessionConfig, product: str) -> Isolation:
     version, another channel or a headed run on a real display all pause every
     request.
     """
-    major = product.rpartition("/")[2].partition(".")[0]
+    name, _, version = product.partition("/")
+    major = version.partition(".")[0]
     headless = config.headless or config.virtual_display
     if (
         config.channel in ("chrome", "chromium")
+        and name in ("Chrome", "HeadlessChrome")
         and headless
         and major.isdigit()
         and int(major) >= LOCAL_NETWORK_ACCESS_MIN_MAJOR

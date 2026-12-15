@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Literal
 
 from webskrap.driver.cdp import CDPConnection, CDPPage
+from webskrap.driver.popups import PopupGate
 from webskrap.driver.transport import (
     MAX_MESSAGE_BYTES,
     PipeTransport,
@@ -49,6 +50,7 @@ class CDPBrowser:
     process: subprocess.Popen[bytes] | None = None
     #: ``Browser.getVersion`` product, such as ``Chrome/158.0.8127.88``.
     product: str = ""
+    popups: PopupGate | None = None
     _closed: bool = field(default=False, init=False)
 
     async def new_page(self, *, context_id: str | None = None) -> CDPPage:
@@ -56,7 +58,15 @@ class CDPBrowser:
         params = {"url": "about:blank"}
         if context_id is not None:
             params["browserContextId"] = context_id
-        target = await self.connection.send("Target.createTarget", params)
+        if self.popups is not None:
+            self.popups.creating()
+        try:
+            target = await self.connection.send("Target.createTarget", params)
+            if self.popups is not None:
+                self.popups.created(target["targetId"])
+        finally:
+            if self.popups is not None:
+                self.popups.finished()
         attached = await self.connection.send(
             "Target.attachToTarget", {"targetId": target["targetId"], "flatten": True}
         )

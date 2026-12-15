@@ -24,6 +24,7 @@ from urllib.parse import unquote, urlsplit
 from webskrap.errors import ErrorCode, WebSkrapError
 
 PRIVATE_NET_ENV = "WEBSKRAP_ALLOW_PRIVATE_NET"
+RESOLVE_TIMEOUT_S = 2.0
 
 
 def private_net_allowed() -> bool:
@@ -129,11 +130,17 @@ async def reject_private_network(url: str) -> None:
     )
     if host_is_blocked_literal(hostname):
         raise blocked
+    unresolved = WebSkrapError(
+        f"invalid URL '{url}': host did not resolve.", code=ErrorCode.NAVIGATION
+    )
     try:
-        addresses = await asyncio.to_thread(_resolved_addresses, hostname)
-    except (OSError, ValueError) as exc:
-        msg = f"invalid URL '{url}': host did not resolve."
-        raise WebSkrapError(msg, code=ErrorCode.NAVIGATION) from exc
+        addresses = await asyncio.wait_for(
+            asyncio.to_thread(_resolved_addresses, hostname), RESOLVE_TIMEOUT_S
+        )
+    except (OSError, ValueError, TimeoutError) as exc:
+        raise unresolved from exc
+    if not addresses:
+        raise unresolved
     if not all(is_public_address(address) for address in addresses):
         raise blocked
 
