@@ -450,7 +450,7 @@ async def test_cancelled_judgement_still_gets_one_failed_decision() -> None:
     connection.send = AsyncMock(return_value={})
     params = {"requestId": "r7", "resourceType": "Script", "frameId": "PAGE", "request": {}}
 
-    task = asyncio.create_task(cdp_setup._judge(connection, "SESSION", guard, params, "PAGE"))
+    task = asyncio.create_task(cdp_setup._judge(connection, "SESSION", guard, None, params, "PAGE"))
     await asyncio.sleep(0)
     task.cancel()
     with pytest.raises(asyncio.CancelledError):
