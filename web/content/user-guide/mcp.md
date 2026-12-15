@@ -85,7 +85,7 @@ python -m webskrap.interfaces.mcp_server
 Both fetch tools return `status`, `final_url`, `title`, `ok`, `headers`, and the
 page content in `text`. `max_chars` caps `text`, and `text_length` and
 `text_truncated` report the full size. `text` holds visible text by default.
-Set `text_only` to `false` for raw HTML.
+Set `text_only` to `false` for raw HTML, or `markdown` to `true` for Markdown.
 
 Both also decline cookie banners before they read the page, and report the
 strategy that worked in `cookie_notice_declined`. A page with no consent
@@ -108,6 +108,7 @@ place.
 | `ready_selector` | `null` | CSS selector or snapshot ref that must become visible after the cookie notice is dismissed. |
 | `max_chars` | `8000` | Maximum returned text characters. |
 | `text_only` | `true` | Return visible text; set `false` for raw HTML. |
+| `markdown` | `false` | Return the page as Markdown and window it with `max_chars` and `offset`. Overrides `text_only`. |
 | `decline_cookies` | `true` | Click a cookie consent notice's reject button after load. |
 | `solve_cloudflare` | `false` | Click Cloudflare's Turnstile checkbox and wait up to 60 s beyond `timeout_ms` for the real page. Use responsibly. |
 | `solve_datadome` | `false` | Drag DataDome's slider CAPTCHA and wait up to 60 s beyond `timeout_ms` for the real page. Use responsibly. |

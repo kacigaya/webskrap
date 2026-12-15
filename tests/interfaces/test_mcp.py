@@ -1167,3 +1167,14 @@ def test_fetch_task_defaults_and_explicit_overrides(monkeypatch, tool):
     call = _FakeClient.calls[-1]
     assert call["config"].resource_policy.value == "lite"
     assert call["wait_until"] == "networkidle"
+
+
+@pytest.mark.parametrize("tool", [mcp_server.fetch, mcp_server.stealth_fetch])
+def test_fetch_markdown_overrides_text_only_and_windows_markdown(tool, monkeypatch: Any) -> None:
+    _fake_client(monkeypatch)
+    result = asyncio.run(tool("https://example.test", markdown=True, max_chars=4, offset=1))
+    call = _FakeClient.calls[-1]
+    assert call["text_only"] is False
+    assert result["text"] == "bcde"
+    assert result["text_length"] == 6
+    assert result["next_text_offset"] == 5

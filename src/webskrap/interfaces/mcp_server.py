@@ -260,6 +260,7 @@ async def fetch(
     max_links: int = 50,
     decline_cookies: bool = True,
     *,
+    markdown: bool = False,
     ready_selector: str | None = None,
     solve_cloudflare: bool = False,
     solve_datadome: bool = False,
@@ -298,6 +299,8 @@ async def fetch(
             not need a second fetch of the raw HTML. Off by default: on a
             link-heavy page they cost more than the text.
         max_links: How many links to return; links_total counts them all.
+        markdown: Return the page as Markdown. Overrides text_only and
+            windows the Markdown with max_chars and offset.
         decline_cookies: Click a cookie consent notice's reject button after
             load, so the banner does not bury the page text.
         ready_selector: Optional CSS selector or snapshot ref that must be visible
@@ -328,6 +331,7 @@ async def fetch(
         text_only=text_only,
         include_links=include_links,
         max_links=max_links,
+        markdown=markdown,
         decline_cookies=decline_cookies,
         ready_selector=ready_selector,
         wait_until=wait_until,
@@ -371,6 +375,7 @@ async def stealth_fetch(
     solve_perimeterx: bool = False,
     solve_recaptcha: bool = False,
     geoip: bool = False,
+    markdown: bool = False,
     session: str | None = None,
     ctx: Context | None = None,
 ) -> dict[str, Any]:
@@ -434,6 +439,8 @@ async def stealth_fetch(
             page. Use responsibly.
         geoip: Match the profile's timezone and language to the exit IP,
             looked up at ipinfo.io before launch. Implies profile_mode=locale.
+        markdown: Return the page as Markdown. Overrides text_only and
+            windows the Markdown with max_chars and offset.
         session: Opt-in warm fetch session. Shares cookies/storage across calls;
             keep profile/config identical and close with fetch_session_close.
         ctx: Server-injected request context.
@@ -466,13 +473,15 @@ async def stealth_fetch(
             config=config,
             wait_until=parse_wait_until(wait_until),
             timeout_ms=timeout_ms,
-            text_only=text_only,
+            text_only=text_only and not markdown,
             include_links=include_links,
             max_links=max_links,
             session=session,
             ctx=ctx,
             ready_selector=ready_selector,
         )
+        if markdown:
+            result = result.model_copy(update={"text": result.markdown()})
         return shape_fetch_result(result, max_chars, offset)
 
 

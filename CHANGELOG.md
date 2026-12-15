@@ -11,6 +11,11 @@ history, so they summarize each release rather than list every change.
 
 ### Added
 
+- Markdown output: `html_to_markdown()` converts HTML to Markdown, with
+  `FetchResult.markdown()` for a fetched page. CLI `fetch --markdown` and MCP
+  `fetch`/`stealth_fetch` `markdown=true` return it. The converter keeps the
+  main content, resolves `<base href>`, and writes GFM tables only when they are
+  rectangular.
 - `SessionConfig.geoip` (CLI `fetch`/`search --geoip`, MCP `stealth_fetch` and
   `search` `geoip`) sets the profile's timezone and language from the exit IP.
   WebSkrap looks the IP up at `ipinfo.io` through the session's `http://` proxy

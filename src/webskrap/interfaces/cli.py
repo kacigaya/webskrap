@@ -286,6 +286,10 @@ def fetch_command(
         bool,
         typer.Option("--text-only", help="Return readable body text instead of HTML."),
     ] = False,
+    markdown: Annotated[
+        bool,
+        typer.Option("--markdown", help="Return the page as Markdown instead of HTML."),
+    ] = False,
     links: Annotated[
         bool,
         typer.Option("--links", help="Also collect the page's outbound links."),
@@ -341,6 +345,8 @@ def fetch_command(
     geoip: GeoipOption = False,
 ) -> None:
     """Fetch a URL in headless Chromium and report the result."""
+    if markdown and text_only:
+        raise typer.BadParameter("cannot be combined with --text-only", param_hint="--markdown")
     parsed_output_format = parse_output_format(output_format)
     selected_profile = get_profile(profile)
     config = _session_config(
@@ -385,6 +391,8 @@ def fetch_command(
             parsed_output_format,
         )
     )
+    if markdown:
+        result = result.model_copy(update={"text": result.markdown()})
 
     if output:
         output.parent.mkdir(parents=True, exist_ok=True)
@@ -411,7 +419,7 @@ def fetch_command(
     if result.screenshot_path:
         console.print(f"[bold]Screenshot:[/bold] {result.screenshot_path}", soft_wrap=True)
     if output:
-        label = "Text" if text_only else "HTML"
+        label = "Markdown" if markdown else "Text" if text_only else "HTML"
         console.print(f"[bold]{label}:[/bold] {output}", soft_wrap=True)
 
 

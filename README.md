@@ -68,6 +68,7 @@ Search uses Bing by default, DuckDuckGo with `engine="ddg"`, or Google with
 
 ```bash
 webskrap fetch https://example.com --format json
+webskrap fetch https://example.com --stdout --markdown
 webskrap search "example domain" --engine ddg --max-results 10
 webskrap mcp
 ```

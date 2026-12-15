@@ -35,7 +35,8 @@ The JSON includes `url`, `final_url`, `status`, `ok`, `title`, `headers`,
 
 Raw HTML spends tokens on tags, inline scripts and styles the model never
 reads. Both fetch tools return visible page text by default. Pass
-`text_only=false` when you need the markup.
+`text_only=false` when you need the markup, or `markdown=true` for Markdown
+that keeps headings, lists, tables and links.
 
 ## Related docs
 

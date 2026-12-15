@@ -106,6 +106,13 @@ webskrap fetch https://example.com --stdout --text-only
 webskrap fetch https://example.com --format json --text-only
 ```
 
+Return the page as Markdown. It keeps headings, lists, tables, links and code
+fences. `--markdown` cannot be combined with `--text-only`:
+
+```bash
+webskrap fetch https://example.com --stdout --markdown
+```
+
 Hide the summary when you write artifacts:
 
 ```bash

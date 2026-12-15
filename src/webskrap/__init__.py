@@ -18,6 +18,7 @@ from webskrap.config.profiles import get_profile, list_profiles
 from webskrap.config.search import SearchEngine
 from webskrap.errors import ErrorCode, WebSkrapError
 from webskrap.scraping.client import WebSkrapClient
+from webskrap.scraping.markdown import html_to_markdown
 from webskrap.scraping.markup import Element, parse_html
 from webskrap.scraping.results import FetchResult, Link, SearchHit, SearchResult
 from webskrap.scraping.session import WebSkrapSession
@@ -42,6 +43,7 @@ __all__ = [
     "WebSkrapSession",
     "decline_cookies",
     "get_profile",
+    "html_to_markdown",
     "list_profiles",
     "parse_html",
 ]

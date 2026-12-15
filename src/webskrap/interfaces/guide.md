@@ -283,6 +283,7 @@ or a live desktop stream. Headless rendering needs no Xvfb.
 | `offset` | Pages text or snapshots. Fetch tools navigate again; session text stays open. |
 | `resource_policy="lite"` | Skips images, fonts and media. |
 | `text_only=true` | Readable text instead of markup. On by default. |
+| `markdown=true` | Markdown instead of markup, windowed like text. Overrides `text_only`. |
 | `depth` | Defaults to 6; use null for unlimited snapshot depth. |
 | `include_links=false` | On by default; links cost more than the text on some pages. |
 | `max_results` | A search returns 10 hits by default; `hits_total` says how many the page had. |
