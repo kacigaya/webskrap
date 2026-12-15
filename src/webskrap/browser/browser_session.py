@@ -784,16 +784,31 @@ def close_session(name: str, *, delete_data: bool | None = None) -> dict[str, An
         if state is not None:
             _stop_display(state)
         state_path(directory).unlink(missing_ok=True)
-        deleted = False
-        if delete_data and directory.is_dir():
-            try:
-                shutil.rmtree(directory, ignore_errors=False)
-                deleted = True
-            except OSError:
-                logger.debug("could not remove session directory %s", directory)
+        deleted = delete_data and directory.is_dir() and _remove_profile(directory)
     finally:
         operation_lock.release()
     return {"session": name, "deleted_data": deleted}
+
+
+def _remove_profile(directory: Path) -> bool:
+    """Delete a stopped session's directory; True when it is gone."""
+    # Windows children release profile files a moment after taskkill returns.
+    deadline = time.monotonic() + CLOSE_TIMEOUT_S
+    while True:
+        try:
+            shutil.rmtree(directory)
+        except FileNotFoundError:
+            return True
+        except PermissionError:
+            if time.monotonic() >= deadline:
+                break
+            time.sleep(0.1)
+        except OSError:
+            break
+        else:
+            return True
+    logger.debug("could not remove session directory %s", directory)
+    return False
 
 
 def _terminate(directory: Path, state: dict[str, Any]) -> None:
