@@ -385,7 +385,14 @@ def test_cli_map_prints_one_json_object(sandbox_supported: bool) -> None:
     with _serve(routes) as base:
         result = CliRunner().invoke(
             app,
-            ["map", f"{base}/", "--channel", "chromium", "--no-page-links"],
+            [
+                "map",
+                f"{base}/",
+                "--channel",
+                "chromium",
+                "--no-page-links",
+                *([] if sandbox_supported else ["--no-sandbox"]),
+            ],
         )
 
     assert result.exit_code == 0, result.output
