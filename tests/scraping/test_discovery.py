@@ -315,3 +315,16 @@ async def test_deny_downloads_names_the_session_context() -> None:
     assert sent == [
         ("Browser.setDownloadBehavior", {"behavior": "deny", "browserContextId": "ctx-1"})
     ]
+
+
+@pytest.mark.asyncio
+async def test_expired_budget_stops_page_only_discovery_when_robots_disallow(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    session = _Session({"https://site.test/robots.txt": _robots("User-agent: *\nDisallow: /\n")})
+    _reader(monkeypatch, session)
+
+    result = await _map(session, sitemap=False, max_seconds=0)
+
+    assert result.stop_reason == "deadline"
+    assert result.truncated is True

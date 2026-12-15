@@ -187,6 +187,8 @@ class WebSkrapSession:
         finally:
             documents.stop()
             with CancelScope(shield=True):
+                if hops is not None:
+                    await hops.close()
                 await self.close_page(page)
 
     async def fetch(

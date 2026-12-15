@@ -19,7 +19,7 @@ from urllib.parse import urlsplit
 from webskrap.config.models import WaitUntil
 from webskrap.driver.cdp_setup import HopGate
 from webskrap.errors import ErrorCode, WebSkrapError, classify
-from webskrap.scraping.results import CrawlPage, FetchResult
+from webskrap.scraping.results import CrawlPage, FetchResult, Link
 from webskrap.scraping.site_fetch import Session
 from webskrap.scraping.site_policy import HopPolicy, origin_of
 from webskrap.scraping.site_urls import PathFilter, Scope, normalize
@@ -223,21 +223,25 @@ class Crawl:
         self.stop_reason: str | None = None
 
     async def __aenter__(self) -> Crawl:
-        """Start the deadline and seed the frontier with the start URL."""
+        """Start the deadline and queue the start URL if it is eligible."""
         if self._entered:
             raise WebSkrapError("a crawl can be entered only once", code=ErrorCode.USAGE)
         self._entered = True
         options = self._options
         if options.max_seconds is not None:
             self._deadline = time.monotonic() + options.max_seconds
-        self._policy = HopPolicy(
+        policy = HopPolicy(
             self._session,
             Scope.from_url(options.start, include_subdomains=options.include_subdomains),
             deadline=self._deadline,
             path_filter=options.path_filter,
             respect_robots=options.respect_robots,
         )
-        if not _binary(options.start):
+        self._policy = policy
+        if (
+            not _binary(options.start)
+            and await policy.refusal(options.start, start_page=False) is None
+        ):
             self._frontier.append((options.start, 0))
             self._seen.add(options.start)
         return self
@@ -267,26 +271,31 @@ class Crawl:
         if self._expired():
             return self._stop("deadline")
         url, depth = self._frontier.popleft()
-        origin = origin_of(url)
-        try:
-            async with asyncio.timeout(self._remaining()):
-                await self._pace(origin)
-        except TimeoutError:
-            return self._stop("deadline")
+        if url in self._finals:
+            return None
         self._attempts += 1
         gate = HopGate(lambda target: self._judge(target, start=depth == 0))
         timer = asyncio.timeout(self._remaining())
         try:
             async with timer:
                 result = await self._fetch(url, depth, gate)
+                page = await self._render(url, depth, result)
         except Exception as exc:
-            if timer.expired():
+            if timer.expired() or self._expired():
                 return self._emit(_error_page(url, depth, "timeout", _DEADLINE_MESSAGE), "deadline")
             return self._failed(url, depth, exc, gate)
-        return await self._succeeded(url, depth, result)
+        if page is None:
+            return None
+        if depth < self._options.max_depth:
+            return await self._follow(page, result.links, depth)
+        return self._emit(page, "deadline" if self._expired() else None)
 
     async def _judge(self, target: str, *, start: bool) -> str | None:
-        return await self._active().refusal(target, start_page=start)
+        policy = self._active()
+        refusal = await policy.refusal(target, start_page=start)
+        if refusal is None:
+            await self._pace(origin_of(normalize(target) or target))
+        return refusal
 
     async def _fetch(self, url: str, depth: int, gate: HopGate) -> FetchResult:
         options = self._options
@@ -301,7 +310,7 @@ class Crawl:
             _hops=gate,
         )
 
-    async def _succeeded(self, url: str, depth: int, result: FetchResult) -> CrawlPage | None:
+    async def _render(self, url: str, depth: int, result: FetchResult) -> CrawlPage | None:
         self._streak = 0
         media = result.headers.get("content-type", "").split(";", 1)[0].strip().lower()
         if media and media not in _HTML_TYPES:
@@ -310,14 +319,11 @@ class Crawl:
         if final in self._finals:
             return None
         self._finals.add(final)
-        if depth < self._options.max_depth:
-            for link in result.links:
-                await self._enqueue(link.href, depth + 1)
         if self._options.output == "markdown":
             content = await asyncio.to_thread(result.markdown)
         else:
             content = result.text
-        page = CrawlPage(
+        return CrawlPage(
             url=url,
             final_url=final,
             depth=depth,
@@ -325,7 +331,15 @@ class Crawl:
             title=result.title,
             content=content,
         )
-        return self._emit(page)
+
+    async def _follow(self, page: CrawlPage, links: list[Link], depth: int) -> CrawlPage:
+        try:
+            async with asyncio.timeout(self._remaining()):
+                for link in links:
+                    await self._enqueue(link.href, depth + 1)
+        except TimeoutError:
+            return self._emit(page, "deadline")
+        return self._emit(page, "deadline" if self._expired() else None)
 
     def _failed(self, url: str, depth: int, exc: Exception, gate: HopGate) -> CrawlPage:
         if gate.refusal in _HOP_CODES:

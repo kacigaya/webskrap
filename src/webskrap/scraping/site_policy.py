@@ -139,8 +139,8 @@ class HopPolicy:
             return known
         if len(self.origins) >= MAX_ORIGINS:
             return robots.RobotsRules.disallow_all()
+        self.check_deadline()
         try:
-            self.check_deadline()
             resource = await read_resource(
                 self.session,
                 f"{origin}/robots.txt",

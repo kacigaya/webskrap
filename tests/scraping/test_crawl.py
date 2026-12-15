@@ -60,11 +60,14 @@ class _Site:
         self.open_tabs = 0
         self.max_open = 0
 
-    async def fetch(self, url: str, **_: Any) -> FetchResult:
+    async def fetch(self, url: str, *, _hops: Any = None, **_: Any) -> FetchResult:
         self.fetched.append(url)
         self.open_tabs += 1
         self.max_open = max(self.max_open, self.open_tabs)
         try:
+            if _hops is not None and (refusal := await _hops.check(url)) is not None:
+                _hops.refusal = refusal
+                raise WebSkrapError("navigation was refused", code=ErrorCode.NAVIGATION)
             outcome = self.pages.get(url, _result(url, text="<html></html>", title="missing"))
             if callable(outcome):
                 outcome = await outcome()
@@ -84,14 +87,16 @@ def _robots(monkeypatch: pytest.MonkeyPatch, docs: dict[str, Resource] | None = 
     monkeypatch.setattr(site_policy, "read_resource", read)
 
 
-def _options(**changes: Any) -> Any:
+def _options(start: str = f"{ORIGIN}/", **changes: Any) -> Any:
     values: dict[str, Any] = {"output": "html", "max_pages": 50, "max_depth": 2}
     values.update(changes)
-    return crawl_options(f"{ORIGIN}/", **values)
+    return crawl_options(start, **values)
 
 
-async def _run(site: _Site, **changes: Any) -> tuple[list[CrawlPage], Crawl]:
-    crawler = Crawl(site, _options(**changes))
+async def _run(
+    site: _Site, start: str = f"{ORIGIN}/", **changes: Any
+) -> tuple[list[CrawlPage], Crawl]:
+    crawler = Crawl(site, _options(start=start, **changes))
     pages: list[CrawlPage] = []
     async with crawler:
         async for page in crawler:
@@ -188,7 +193,7 @@ async def test_skipped_links_are_not_attempts_or_yielded(monkeypatch: pytest.Mon
     )
     site = _Site(
         {
-            f"{ORIGIN}/": _page(
+            f"{ORIGIN}/docs/": _page(
                 "/report.pdf",
                 "/private/x",
                 "/docs/a",
@@ -199,23 +204,29 @@ async def test_skipped_links_are_not_attempts_or_yielded(monkeypatch: pytest.Mon
         }
     )
 
-    pages, crawler = await _run(site, include_paths=("/docs",), max_pages=1)
+    pages, crawler = await _run(
+        site, start=f"{ORIGIN}/docs/", include_paths=("/docs",), max_pages=1
+    )
 
-    assert [page.url for page in pages] == [f"{ORIGIN}/"]
-    assert site.fetched == [f"{ORIGIN}/"]
+    assert [page.url for page in pages] == [f"{ORIGIN}/docs/"]
+    assert site.fetched == [f"{ORIGIN}/docs/"]
     assert crawler.stop_reason == "max_pages"
 
 
 @pytest.mark.asyncio
 async def test_excluded_path_wins_over_include(monkeypatch: pytest.MonkeyPatch) -> None:
     _robots(monkeypatch)
-    site = _Site({f"{ORIGIN}/": _page("/docs/a", "/docs/secret/b", "/docs-old")})
+    site = _Site({f"{ORIGIN}/docs/": _page("/docs/a", "/docs/secret/b", "/docs-old")})
 
     pages, _ = await _run(
-        site, include_paths=("/docs",), exclude_paths=("/docs/secret",), max_depth=1
+        site,
+        start=f"{ORIGIN}/docs/",
+        include_paths=("/docs",),
+        exclude_paths=("/docs/secret",),
+        max_depth=1,
     )
 
-    assert [page.url for page in pages] == [f"{ORIGIN}/", f"{ORIGIN}/docs/a"]
+    assert [page.url for page in pages] == [f"{ORIGIN}/docs/", f"{ORIGIN}/docs/a"]
 
 
 @pytest.mark.asyncio
@@ -367,6 +378,7 @@ async def test_crawl_delay_waits_inside_the_deadline(monkeypatch: pytest.MonkeyP
 
     assert crawler.stop_reason == "deadline"
     assert [page.url for page in pages] == [f"{ORIGIN}/"]
+    assert pages[-1].error is not None and pages[-1].error["code"] == "timeout"
 
 
 @pytest.mark.asyncio
