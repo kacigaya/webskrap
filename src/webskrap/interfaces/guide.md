@@ -299,7 +299,7 @@ or a live desktop stream. Headless rendering needs no Xvfb.
 | `max_results` | A search returns 10 hits by default; `hits_total` says how many the page had. |
 | `limit` (`map`) | 200 URLs per page, at most 5,000. Discovery always runs to 5,000 URLs or `max_seconds`. |
 | `max_pages` (`crawl`) | 10 pages by default, at most 25. `max_chars` per page defaults to 2,000, at most 8,000. |
-| Output cap | `map` and `crawl` stop before their JSON passes 64 KiB and report `stop_reason: output_cap`. |
+| Output cap | `map` and `crawl` stop before their result (structured JSON plus its text copy) passes 64 KiB and report `stop_reason: output_cap`. |
 
 ## When it fails
 
