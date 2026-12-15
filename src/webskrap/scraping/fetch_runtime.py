@@ -59,6 +59,16 @@ def _same_options(
     return entry.profile == profile and entry.config.model_dump(exclude=_PER_CALL) == options
 
 
+async def _deny_downloads(session: WebSkrapSession) -> None:
+    params: dict[str, str] = {"behavior": "deny"}
+    if session._context_id is not None:
+        params["browserContextId"] = session._context_id
+    try:
+        await session.browser.connection.send("Browser.setDownloadBehavior", params)
+    except Exception as exc:
+        raise WebSkrapError("could not disable downloads", code=ErrorCode.INTERNAL) from exc
+
+
 class FetchRuntime:
     """Share Chromium across compatible fetches, with a separate context per name.
 
@@ -92,6 +102,7 @@ class FetchRuntime:
             self._ensure_open()
             if name is None:
                 async with self._use_unnamed(config, profile) as session:
+                    await _deny_downloads(session)
                     yield session
                 return
             async with self._lock:
@@ -122,6 +133,7 @@ class FetchRuntime:
             try:
                 session, _ = await asyncio.shield(entry.opening)
                 self._ensure_open()
+                await _deny_downloads(session)
                 entry.used = True
                 yield session
             finally:
