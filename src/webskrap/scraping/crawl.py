@@ -110,6 +110,7 @@ _HOP_CODES = {
     "private_network": "navigation to a private or local address was blocked",
 }
 _DEADLINE_MESSAGE = "the crawl deadline was reached"
+_CRAWL_DELAY = "crawl_delay"
 
 
 @dataclass(frozen=True)
@@ -218,6 +219,10 @@ class Crawl:
         self._attempts = 0
         self._streak = 0
         self._dropped = 0
+        self._skipped_unreachable = 0
+        self._pending: CrawlPage | None = None
+        self._deferred: str | None = None
+        self._deferred_once: set[str] = set()
         self._entered = False
         self._closed = False
         self.stop_reason: str | None = None
@@ -238,12 +243,16 @@ class Crawl:
             respect_robots=options.respect_robots,
         )
         self._policy = policy
-        if (
-            not _binary(options.start)
-            and await policy.refusal(options.start, start_page=False) is None
-        ):
+        if _binary(options.start):
+            return self
+        reason = await policy.refusal(options.start, start_page=False)
+        origin = origin_of(options.start)
+        if reason is None:
             self._frontier.append((options.start, 0))
             self._seen.add(options.start)
+        elif origin in policy.unreachable:
+            message = _UNREACHABLE_MESSAGE.format(reason=policy.unreachable[origin])
+            self._pending = _error_page(options.start, 0, "robots_unreachable", message)
         return self
 
     async def __aexit__(self, *_: object) -> None:
@@ -264,6 +273,9 @@ class Crawl:
         raise StopAsyncIteration
 
     async def _advance(self) -> CrawlPage | None:
+        if self._pending is not None:
+            page, self._pending = self._pending, None
+            return self._emit(page, "frontier_empty")
         if not self._frontier:
             return self._stop("frontier_empty")
         if self._attempts >= self._options.max_pages:
@@ -274,15 +286,19 @@ class Crawl:
         if url in self._finals:
             return None
         self._attempts += 1
-        gate = HopGate(lambda target: self._judge(target, start=depth == 0))
+        self._deferred = None
+        gate = HopGate(lambda target: self._judge(target, requested=url, start=depth == 0))
         timer = asyncio.timeout(self._remaining())
         try:
             async with timer:
+                await self._prepare(origin_of(url))
                 result = await self._fetch(url, depth, gate)
                 page = await self._render(url, depth, result)
         except Exception as exc:
             if timer.expired() or self._expired():
                 return self._emit(_error_page(url, depth, "timeout", _DEADLINE_MESSAGE), "deadline")
+            if gate.refusal == _CRAWL_DELAY and self._deferred is not None:
+                return self._defer(depth)
             return self._failed(url, depth, exc, gate)
         if page is None:
             return None
@@ -290,12 +306,33 @@ class Crawl:
             return await self._follow(page, result.links, depth)
         return self._emit(page, "deadline" if self._expired() else None)
 
-    async def _judge(self, target: str, *, start: bool) -> str | None:
+    async def _judge(self, target: str, *, requested: str, start: bool) -> str | None:
         policy = self._active()
         refusal = await policy.refusal(target, start_page=start)
-        if refusal is None:
-            await self._pace(origin_of(normalize(target) or target))
-        return refusal
+        if refusal is not None:
+            return refusal
+        normalized = normalize(target) or target
+        if normalized != requested and policy.wait_before(origin_of(normalized)) > 0:
+            self._deferred = normalized
+            return _CRAWL_DELAY
+        return None
+
+    async def _prepare(self, origin: str) -> None:
+        policy = self._active()
+        if policy.respect_robots:
+            await policy.rules(origin)
+        await asyncio.sleep(policy.wait_before(origin))
+        policy.mark(origin)
+
+    def _defer(self, depth: int) -> None:
+        target, self._deferred = self._deferred, None
+        if target is not None:
+            if target not in self._deferred_once:
+                self._deferred_once.add(target)
+                self._attempts -= 1
+            self._seen.add(target)
+            self._frontier.appendleft((target, depth))
+        return None
 
     async def _fetch(self, url: str, depth: int, gate: HopGate) -> FetchResult:
         options = self._options
@@ -363,7 +400,10 @@ class Crawl:
         url = normalize(href)
         if url is None or url in self._seen or url in self._finals or _binary(url):
             return
-        if await self._active().refusal(url, start_page=False) is not None:
+        reason = await self._active().refusal(url, start_page=False)
+        if reason is not None:
+            if origin_of(url) in self._active().unreachable:
+                self._skipped_unreachable += 1
             return
         if len(self._frontier) >= FRONTIER_FACTOR * self._options.max_pages:
             self._dropped += 1
@@ -414,6 +454,9 @@ class Crawl:
         if self._deadline is None:
             return None
         return max(0.0, self._deadline - time.monotonic())
+
+
+_UNREACHABLE_MESSAGE = "robots.txt could not be read ({reason}), so no page was fetched"
 
 
 def _error_page(url: str, depth: int, code: str, message: str) -> CrawlPage:

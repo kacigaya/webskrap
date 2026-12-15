@@ -31,23 +31,33 @@ def path_and_query(url: str) -> str:
     return parts.path + (f"?{parts.query}" if parts.query else "")
 
 
-def robots_rules(resource: Resource) -> robots.RobotsRules:
-    """Return the rules a robots.txt read allows, per the RFC 9309 status rules."""
+def robots_outcome(resource: Resource) -> tuple[robots.RobotsRules, str | None]:
+    """Return the rules a robots.txt read allows and, when it is unreachable, why.
+
+    Unreachable reads (network failure, challenge, 401, 403, 429 or 5xx) disallow
+    the origin and return a reason. Other 4xx responses allow everything.
+    """
     status = resource.status
     challenged = any(
         resource.headers.get(name) in values for name, values in _CHALLENGE_HEADERS.items()
     )
-    if resource.error is not None or status is None or challenged:
-        return robots.RobotsRules.disallow_all()
-    if status in _UNREACHABLE_STATUSES:
-        return robots.RobotsRules.disallow_all()
+    disallow = robots.RobotsRules.disallow_all()
+    if resource.error is not None or status is None:
+        return disallow, "network error"
+    if challenged:
+        return disallow, "a challenge page"
+    if status in _UNREACHABLE_STATUSES or not 200 <= status < 500:
+        return disallow, f"status {status}"
     if 400 <= status < 500:
-        return robots.RobotsRules.allow_all()
-    if 200 <= status < 300:
-        if "html" in resource.content_type.lower():
-            return robots.RobotsRules.allow_all()
-        return robots.RobotsRules.parse(resource.body.decode("utf-8", errors="replace"))
-    return robots.RobotsRules.disallow_all()
+        return robots.RobotsRules.allow_all(), None
+    if "html" in resource.content_type.lower():
+        return robots.RobotsRules.allow_all(), None
+    return robots.RobotsRules.parse(resource.body.decode("utf-8", errors="replace")), None
+
+
+def robots_rules(resource: Resource) -> robots.RobotsRules:
+    """Return the rules a robots.txt read allows, per the RFC 9309 status rules."""
+    return robots_outcome(resource)[0]
 
 
 class HopPolicy:
@@ -56,6 +66,7 @@ class HopPolicy:
     Attributes:
         scope: Current scope; a start-page redirect may move it.
         origins: Robots rules read so far, by origin.
+        unreachable: Origins whose robots.txt could not be read, with the reason.
     """
 
     def __init__(
@@ -75,6 +86,7 @@ class HopPolicy:
         self.respect_robots = respect_robots
         self.origins: dict[str, robots.RobotsRules] = {}
         self.last_request: dict[str, float] = {}
+        self.unreachable: dict[str, str] = {}
 
     def budget(self, cap: float) -> float:
         """Return ``cap`` seconds, shortened to what the deadline leaves."""
@@ -149,9 +161,11 @@ class HopPolicy:
                 timeout_s=self.budget(ROBOTS_TIMEOUT_S),
             )
         except TimeoutError:
-            rules = robots.RobotsRules.disallow_all()
+            rules, reason = robots.RobotsRules.disallow_all(), "a timeout"
         else:
-            rules = robots_rules(resource)
+            rules, reason = robots_outcome(resource)
         self.origins[origin] = rules
+        if reason is not None:
+            self.unreachable[origin] = reason
         self.mark(origin)
         return rules

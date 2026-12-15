@@ -549,3 +549,20 @@ async def test_client_crawl_refuses_more_than_a_thousand_pages() -> None:
 )
 def test_cli_exit_status_follows_the_failure_kind(failures: list[str], status: int) -> None:
     assert _crawl_exit_status(failures) == status
+
+
+@pytest.mark.asyncio
+async def test_links_to_an_unreachable_origin_are_skipped_and_counted(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _robots(
+        monkeypatch,
+        {"http://site.test/robots.txt": Resource(status=503, content_type="text/plain")},
+    )
+    site = _Site({f"{ORIGIN}/": _page("http://site.test/x", "/a")})
+
+    pages, crawler = await _run(site)
+
+    assert [page.url for page in pages] == [f"{ORIGIN}/", f"{ORIGIN}/a"]
+    assert crawler._skipped_unreachable == 1
+    assert crawler.stop_reason == "frontier_empty"
