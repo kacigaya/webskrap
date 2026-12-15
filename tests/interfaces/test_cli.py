@@ -865,3 +865,34 @@ def test_fetch_reports_a_sandbox_failure_without_retrying(monkeypatch: Any) -> N
     assert "--no-sandbox" in payload["hint"]
     # Another channel cannot start a sandbox this host does not support.
     assert _SandboxFailingClient.attempts == ["chrome"]
+
+
+def test_fetch_markdown_prints_markdown_as_text(monkeypatch: Any) -> None:
+    _fake_client(monkeypatch)
+
+    result = runner.invoke(cli.app, ["fetch", "https://example.test", "--stdout", "--markdown"])
+
+    assert result.exit_code == 0, result.output
+    assert _FakeClient.calls[0]["text_only"] is False
+    assert result.output == "abcdef"
+
+
+def test_fetch_markdown_json_reports_markdown_text(monkeypatch: Any) -> None:
+    _fake_client(monkeypatch)
+
+    result = runner.invoke(
+        cli.app, ["fetch", "https://example.test", "--markdown", "--format", "json"]
+    )
+
+    assert result.exit_code == 0, result.output
+    assert json.loads(result.output)["text"] == "abcdef"
+
+
+def test_fetch_markdown_conflicts_with_text_only(monkeypatch: Any) -> None:
+    _fake_client(monkeypatch)
+
+    result = runner.invoke(cli.app, ["fetch", "https://example.test", "--markdown", "--text-only"])
+
+    assert result.exit_code == 2
+    assert "cannotbecombinedwith--text-only" in _plain(result.output)
+    assert _FakeClient.calls == []

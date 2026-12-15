@@ -105,6 +105,14 @@ text_result = await client.fetch("https://example.com", text_only=True)
 print(text_result.text)
 ```
 
+`result.markdown()` converts `result.text` to Markdown. It needs a fetch
+without `text_only`, and resolves relative links against `final_url`:
+
+```python
+result = await client.fetch("https://example.com")
+print(result.markdown())
+```
+
 With `screenshot=True`, WebSkrap names the file
 `webskrap-<32 hexadecimal characters>.png` in the current working directory.
 

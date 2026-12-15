@@ -307,6 +307,7 @@ class WebSkrapSession:
                 ok=_http_ok(status),
                 headers=headers,
                 text=state["text"],
+                text_only=text_only,
                 title=state["title"],
                 cookies=cookies,
                 timings={"elapsed_ms": (time.perf_counter() - started) * 1000},

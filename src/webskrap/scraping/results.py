@@ -9,6 +9,7 @@ from pydantic import BaseModel, Field, PrivateAttr
 
 from webskrap.config.search import SearchEngine
 from webskrap.driver.text_search import text_window
+from webskrap.scraping.markdown import html_to_markdown
 from webskrap.scraping.markup import Element, parse_html
 
 #: Response headers kept in the shaped CLI/MCP fetch payload. Everything else
@@ -43,7 +44,8 @@ class FetchResult(BaseModel):
     ``text`` is page HTML unless the fetch asked for ``text_only``. ``ok`` is
     an HTTP-status judgement (2xx/3xx), not a promise that the page is what you
     wanted. ``cookies`` are the whole context's, not just this page's.
-    :meth:`css` and :meth:`css_first` query ``text`` as HTML.
+    :meth:`css` and :meth:`css_first` query ``text`` as HTML, and
+    :meth:`markdown` converts it.
     """
 
     url: str
@@ -52,6 +54,7 @@ class FetchResult(BaseModel):
     ok: bool
     headers: dict[str, str]
     text: str
+    text_only: bool = False
     title: str
     cookies: list[dict[str, Any]]
     timings: dict[str, float]
@@ -65,6 +68,7 @@ class FetchResult(BaseModel):
     links: list[Link] = Field(default_factory=list)
     links_total: int = 0
     _document: tuple[str, Element] | None = PrivateAttr(default=None)
+    _markdown: tuple[tuple[str, str, bool], str] | None = PrivateAttr(default=None)
 
     def css(self, selector: str) -> list[Element]:
         """Return elements of ``text`` that match ``selector``, in document order.
@@ -86,6 +90,25 @@ class FetchResult(BaseModel):
             ValueError: If ``selector`` is empty or uses unsupported syntax.
         """
         return self._root().css_first(selector)
+
+    def markdown(self, main_content: bool = True) -> str:
+        """Convert ``text`` to Markdown, resolving relative URLs against ``final_url``.
+
+        See :func:`~webskrap.scraping.markdown.html_to_markdown` for the rules.
+        The result is cached per ``text``, ``final_url`` and ``main_content``.
+
+        Raises:
+            ValueError: If the fetch asked for ``text_only``, so ``text`` is not HTML.
+        """
+        if self.text_only:
+            raise ValueError("markdown needs HTML; fetch without text_only")
+        key = (self.text, self.final_url, main_content)
+        if self._markdown is None or self._markdown[0] != key:
+            self._markdown = (
+                key,
+                html_to_markdown(self.text, base_url=self.final_url, main_content=main_content),
+            )
+        return self._markdown[1]
 
     def _root(self) -> Element:
         if self._document is None or self._document[0] is not self.text:
