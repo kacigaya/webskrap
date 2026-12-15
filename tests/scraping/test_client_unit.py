@@ -277,7 +277,7 @@ def _session(page: _FakePage | None = None, **config: Any) -> WebSkrapSession:
     )
     session.closed_pages = []  # type: ignore[attr-defined]
 
-    async def new_page(*, text_only: bool = False) -> Any:
+    async def new_page(*, text_only: bool = False, _hops: Any = None) -> Any:
         if page is None:
             raise AssertionError("no page may open")
         return page
@@ -1216,7 +1216,7 @@ async def test_one_shot_calls_clean_up_cancelled_launch(monkeypatch, call) -> No
     ("include_links", "java_script_enabled", "max_links", "expected_max"),
     [
         (False, True, 50, None),
-        (True, False, 50, None),
+        (True, False, 50, 50),
         (True, True, 0, 0),
         (True, True, -1, -1),
         (True, True, 2, 2),
@@ -1274,7 +1274,7 @@ async def test_fetch_selects_resources_for_output(monkeypatch, text_only, screen
     session.new_page = AsyncMock(wraps=session.new_page)
     monkeypatch.setattr(session_module, "_maybe_screenshot", AsyncMock(return_value=None))
     await session.fetch("https://example.test", text_only=text_only, screenshot=screenshot)
-    session.new_page.assert_awaited_once_with(text_only=expected)
+    session.new_page.assert_awaited_once_with(text_only=expected, _hops=None)
 
 
 async def test_macos_rejects_wrong_display_and_stops_helper(monkeypatch):

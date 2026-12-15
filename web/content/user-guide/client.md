@@ -167,6 +167,22 @@ Detection draws on Brave's
 notices. WebSkrap also dismisses them. Consent walls with no reject control on
 the first layer (pay-or-consent) are left alone.
 
+## Map a site
+
+`client.map()` lists a site's URLs in a temporary session. It reads robots.txt,
+the sitemaps, then the start page's links, and returns a `MapResult`.
+
+```python
+found = await client.map("https://example.com", limit=500, max_seconds=60)
+for entry in found.entries:
+    print(entry.source, entry.url, entry.lastmod)
+```
+
+`stop_reason` names what ended discovery early: `limit`, `deadline`,
+`documents`, `pending`, `start_off_scope` or `start_robots`. It is `None` when
+discovery finished. `client.map()` refuses downloads in its own session. A
+`session.map()` call keeps the download setting the caller chose.
+
 ## FetchResult
 
 `FetchResult` includes:

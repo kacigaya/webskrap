@@ -377,7 +377,7 @@ async def test_links_are_capped_but_still_counted(
 
 
 @pytest.mark.asyncio
-async def test_links_are_skipped_when_javascript_is_disabled(
+async def test_links_are_collected_when_javascript_is_disabled(
     test_server: str, sandbox_supported: bool
 ) -> None:
     config = SessionConfig(chromium_sandbox=sandbox_supported, java_script_enabled=False)
@@ -387,8 +387,8 @@ async def test_links_are_skipped_when_javascript_is_disabled(
     ) as client:
         result = await client.fetch(f"{test_server}/links", config=config, include_links=True)
 
-    assert result.links == []
-    assert result.links_total == 0
+    assert result.links_total == 3
+    assert len(result.links) == 3
 
 
 @pytest.mark.skipif(
