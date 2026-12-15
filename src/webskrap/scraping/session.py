@@ -370,9 +370,10 @@ class WebSkrapSession:
     ) -> MapResult:
         """List the URLs of ``url``'s site from its robots.txt, sitemaps and links.
 
-        Fetches robots.txt, then the sitemaps it names (or ``/sitemap.xml``, then
-        ``/sitemap_index.xml``), then loads ``url`` once for its links. Only the
-        start page is loaded; no other page is. Every request follows the
+        Fetches robots.txt, then the sitemaps it names, then loads ``url`` once for
+        its links. Only when robots.txt names no sitemap does it try
+        ``/sitemap.xml`` and then ``/sitemap_index.xml``, after the page links.
+        Only the start page is loaded; no other page is. Every request follows the
         robots.txt rules of its origin and stays in scope. Entries that robots.txt
         disallows are still listed.
 

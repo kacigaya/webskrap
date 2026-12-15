@@ -179,8 +179,9 @@ for entry in found.entries:
 ```
 
 `stop_reason` names what ended discovery early: `limit`, `deadline`,
-`documents`, `pending`, `start_off_scope` or `start_robots`. It is `None` when
-discovery finished. `client.map()` refuses downloads in its own session. A
+`documents`, `pending`, `start_off_scope`, `start_robots` or
+`robots_unreachable` (robots.txt could not be read, so nothing was listed). It is
+`None` when discovery finished. `client.map()` refuses downloads in its own session. A
 `session.map()` call keeps the download setting the caller chose.
 
 ## Crawl a site

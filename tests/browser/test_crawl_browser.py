@@ -580,3 +580,73 @@ async def test_a_robots_disallowed_seed_is_never_requested(sandbox_supported: bo
     assert result.pages == []
     assert result.stop_reason == "frontier_empty"
     assert all(path != "/private/x" for _, path, _ in hits)
+
+
+@pytest.mark.asyncio
+async def test_crawl_delay_is_waited_before_the_fetch_not_inside_navigation(
+    sandbox_supported: bool,
+) -> None:
+    hits: list[tuple[str, str, float]] = []
+    routes = {
+        "/robots.txt": _robots("User-agent: *\nCrawl-delay: 3\n"),
+        "/": _html("/a", title="Home"),
+        "/a": _html(title="A"),
+    }
+    with _site(routes, hits) as base:
+        async with WebSkrapClient(default_config=_config(sandbox_supported)) as client:
+            result = await client.crawl(f"{base}/", timeout_ms=1500, output="html")
+
+    assert [page.error for page in result.pages] == [None, None]
+    stamps = {path: at for _, path, at in hits}
+    assert stamps["/a"] - stamps["/"] >= 2.5
+
+
+@pytest.mark.asyncio
+async def test_redirect_to_a_delayed_origin_is_deferred_and_requeued(
+    sandbox_supported: bool,
+) -> None:
+    hits: list[tuple[str, str, float]] = []
+    routes = {
+        "/robots.txt": _robots("User-agent: *\nCrawl-delay: 2\n"),
+        "/": _html("/go"),
+        "/go": Reply(status=302, location="http://app.localhost:{port}/landing"),
+        "/landing": _html(title="Landing"),
+    }
+    with _site(routes, hits) as base:
+        start = base.replace("127.0.0.1", "localhost")
+        async with WebSkrapClient(default_config=_config(sandbox_supported)) as client:
+            result = await client.crawl(
+                f"{start}/",
+                include_subdomains=True,
+                timeout_ms=1500,
+                output="html",
+                max_depth=1,
+            )
+
+    assert [page.error for page in result.pages] == [None, None]
+    assert result.pages[1].url == f"http://app.localhost:{start.rsplit(':', 1)[1]}/landing"
+    assert result.pages[1].title == "Landing"
+    assert result.stop_reason == "frontier_empty"
+    stamps = {path: at for host, path, at in hits if host == "app.localhost"}
+    assert stamps["/landing"] - stamps["/robots.txt"] >= 1.8
+
+
+@pytest.mark.asyncio
+async def test_unreachable_robots_yields_one_seed_error(sandbox_supported: bool) -> None:
+    hits: list[tuple[str, str, float]] = []
+    routes = {
+        "/robots.txt": Reply(status=503, body=b"busy", type="text/plain"),
+        "/": _html("/a"),
+        "/a": _html(title="A"),
+    }
+    with _site(routes, hits) as base:
+        async with WebSkrapClient(default_config=_config(sandbox_supported)) as client:
+            result = await client.crawl(f"{base}/", output="html")
+
+    assert [page.url for page in result.pages] == [f"{base}/"]
+    assert result.pages[0].error == {
+        "code": "robots_unreachable",
+        "message": "robots.txt could not be read (status 503), so no page was fetched",
+    }
+    assert result.stop_reason == "frontier_empty"
+    assert all(path != "/" for _, path, _ in hits)

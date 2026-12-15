@@ -226,7 +226,8 @@ class MapResult(BaseModel):
 
     ``truncated`` is True when discovery stopped at a cap or the deadline;
     ``stop_reason`` names it (``limit``, ``deadline``, ``documents``,
-    ``pending``, ``start_off_scope`` or ``start_robots``), or is None.
+    ``pending``, ``start_off_scope``, ``start_robots`` or ``robots_unreachable``),
+    or is None.
     """
 
     url: str

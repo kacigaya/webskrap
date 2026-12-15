@@ -279,7 +279,7 @@ async def test_robots_served_as_html_disallows_the_origin(sandbox_supported: boo
             result = await client.map(f"{base}/")
 
     assert result.entries == []
-    assert result.stop_reason is None
+    assert result.stop_reason == "robots_unreachable"
 
 
 @pytest.mark.asyncio
@@ -292,7 +292,7 @@ async def test_missing_robots_allows_everything(sandbox_supported: bool) -> None
         async with WebSkrapClient(default_config=_map_config(sandbox_supported)) as client:
             result = await client.map(f"{base}/")
 
-    assert _urls(result) == [(f"{base}/a", "sitemap"), (f"{base}/private/b", "page")]
+    assert _urls(result) == [(f"{base}/private/b", "page"), (f"{base}/a", "sitemap")]
 
 
 @pytest.mark.asyncio
@@ -516,3 +516,35 @@ async def test_crawl_delay_past_the_deadline_ends_discovery(sandbox_supported: b
     assert result.stop_reason == "deadline"
     assert result.entries == []
     assert "/sitemap.xml" not in agents
+
+
+@pytest.mark.asyncio
+async def test_unreachable_robots_stops_map_with_a_reason(sandbox_supported: bool) -> None:
+    routes = {
+        "/robots.txt": Reply(status=503, body=b"busy", type="text/plain"),
+        "/sitemap.xml": Reply(body=_xml("{base}/a"), type="application/xml"),
+        "/": _page("/b"),
+    }
+    with _serve(routes) as base:
+        async with WebSkrapClient(default_config=_map_config(sandbox_supported)) as client:
+            result = await client.map(f"{base}/")
+
+    assert result.entries == []
+    assert result.stop_reason == "robots_unreachable"
+
+
+@pytest.mark.asyncio
+async def test_fallback_sitemap_is_read_after_page_links(sandbox_supported: bool) -> None:
+    routes = {
+        "/robots.txt": Reply(body=b"User-agent: *\nCrawl-delay: 3\n", type="text/plain"),
+        "/": _page("/p"),
+        "/sitemap.xml": Reply(body=_xml("{base}/s"), type="application/xml"),
+    }
+    times: dict[str, float] = {}
+    with _serve(routes, times=times) as base:
+        async with WebSkrapClient(default_config=_map_config(sandbox_supported)) as client:
+            result = await client.map(f"{base}/", max_seconds=15)
+
+    assert _urls(result) == [(f"{base}/p", "page"), (f"{base}/s", "sitemap")]
+    assert result.stop_reason is None
+    assert times["/sitemap.xml"] > times["/"]
