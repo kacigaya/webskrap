@@ -417,3 +417,14 @@ def test_huge_ordered_list_start_falls_back_to_one() -> None:
     html = f"<ol start='{'9' * 4300}'><li>a</li><li>b</li></ol>"
 
     assert html_to_markdown(html) == "1. a\n2. b"
+
+
+@pytest.mark.parametrize("mark", ["¶", "#", "§", "🔗"])
+def test_heading_permalink_anchors_are_dropped(mark: str) -> None:
+    html = (
+        f'<h2>Usage<a class="headerlink" href="#usage">{mark}</a></h2>'
+        '<p>See <a href="#usage">usage</a>.</p>'
+    )
+    assert html_to_markdown(html, base_url="https://docs.test/page") == (
+        "## Usage\n\nSee [usage](https://docs.test/page#usage)."
+    )

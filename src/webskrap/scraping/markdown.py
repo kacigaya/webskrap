@@ -54,6 +54,7 @@ _BLOCK_TAGS = frozenset(
     | _HEADINGS
 )
 _LINK_SCHEMES = frozenset({"http", "https", "mailto"})
+_PERMALINK_MARKS = frozenset({"¶", "#", "§", "🔗"})
 _IMAGE_SCHEMES = frozenset({"http", "https"})
 _ESCAPE = re.compile(r"([\\*_`\[\]<>])")
 _WHITESPACE = re.compile(r"[ \t\r\n\f]+")
@@ -270,6 +271,9 @@ class _Converter:
 
     def _link(self, element: Element) -> str:
         text = self._inline_children(element)
+        href = element.attrs.get("href", "").strip()
+        if href.startswith("#") and text.strip() in _PERMALINK_MARKS:
+            return ""
         url = _resolve_allowed(self._base, element.attrs.get("href"), _LINK_SCHEMES)
         if url is None or not text.strip() or not self._spend(url):
             return text
