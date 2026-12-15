@@ -315,3 +315,105 @@ def test_fetch_result_markdown_cache_follows_final_url() -> None:
 
     result.final_url = "https://b.test/two/"
     assert result.markdown() == "[x](https://b.test/two/x)"
+
+
+def test_oversized_base_href_is_ignored() -> None:
+    base = "https://x.test/" + "a" * 16_000 + "/"
+    html = f"<base href='{base}'>" + "".join(f"<a href='r{i}'>link{i}</a>" for i in range(500))
+
+    markdown = html_to_markdown(html)
+
+    assert len(markdown) < 1_500_000
+    assert markdown.startswith("link0")
+
+
+def test_link_output_is_capped_by_a_running_budget() -> None:
+    base = "https://x.test/" + "a" * 1_980 + "/"
+    html = f"<base href='{base}'>" + "".join(f"<a href='r{i}'>x</a>" for i in range(1_000))
+
+    markdown = html_to_markdown(html)
+
+    assert len(markdown) < 1_200_000
+    assert "[x](" in markdown
+    assert markdown.endswith("x")
+
+
+@pytest.mark.parametrize(
+    ("html", "expected"),
+    [
+        pytest.param("<template><main>secret</main></template>ok", "ok", id="template"),
+        pytest.param("<main hidden><p>secret</p></main><p>ok</p>", "ok", id="hidden-main"),
+        pytest.param(
+            "<div hidden><main><p>secret</p></main></div><p>ok</p>", "ok", id="hidden-ancestor"
+        ),
+        pytest.param(
+            "<article aria-hidden='true'><p>secret</p></article><p>ok</p>",
+            "ok",
+            id="aria-hidden-article",
+        ),
+        pytest.param(
+            "<table><tr><th>a</th></tr><tr hidden><td>secret</td></tr><tr><td>b</td></tr></table>",
+            "| a |\n| --- |\n| b |",
+            id="hidden-row",
+        ),
+        pytest.param(
+            "<table><tr><th>a</th><th>b</th></tr><tr><td>1</td><td hidden>secret</td></tr></table>",
+            "a | b\n1",
+            id="hidden-cell",
+        ),
+    ],
+)
+def test_hidden_content_is_never_rendered(html: str, expected: str) -> None:
+    assert html_to_markdown(html) == expected
+
+
+@pytest.mark.parametrize(
+    ("html", "expected"),
+    [
+        pytest.param('<a href="http://[">X</a>', "X", id="link-malformed-host"),
+        pytest.param('<img src="http://[" alt="pic">', "pic", id="image-malformed-host"),
+    ],
+)
+def test_malformed_urls_keep_the_label(html: str, expected: str) -> None:
+    assert html_to_markdown(html) == expected
+
+
+@pytest.mark.parametrize(
+    ("html", "base_url", "expected"),
+    [
+        pytest.param(
+            "&lt;img src=x onerror=alert(1)&gt;",
+            None,
+            r"\<img src=x onerror=alert(1)\>",
+            id="angle-brackets",
+        ),
+        pytest.param(
+            '!<a href="/x">a</a>',
+            "https://example.test/",
+            r"\![a](https://example.test/x)",
+            id="bang-before-link",
+        ),
+        pytest.param("Hi!", None, "Hi!", id="plain-bang-kept"),
+        pytest.param("<p><code>&lt;img&gt;</code></p>", None, "`<img>`", id="code-span-unescaped"),
+        pytest.param(
+            "<pre>&lt;img&gt; ! [x]</pre>", None, "```\n<img> ! [x]\n```", id="fence-unescaped"
+        ),
+    ],
+)
+def test_text_cannot_create_raw_html_or_images(
+    html: str, base_url: str | None, expected: str
+) -> None:
+    assert html_to_markdown(html, base_url=base_url) == expected
+
+
+def test_root_is_chosen_by_visible_text_not_markup_length() -> None:
+    long_href = "https://example.test/" + "p" * 300
+    html = f"<body><main><a href='{long_href}'>x</a></main>" + "<p>" + "word " * 60 + "</p></body>"
+
+    assert "word" in html_to_markdown(html)
+
+
+def test_huge_ordered_list_start_falls_back_to_one() -> None:
+    html = f"<ol start='{'9' * 4300}'><li>a</li><li>b</li></ol>"
+
+    assert html_to_markdown(html) == "1. a\n2. b"

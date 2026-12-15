@@ -55,12 +55,13 @@ _BLOCK_TAGS = frozenset(
 )
 _LINK_SCHEMES = frozenset({"http", "https", "mailto"})
 _IMAGE_SCHEMES = frozenset({"http", "https"})
-_ESCAPE = re.compile(r"([\\*_`\[\]])")
+_ESCAPE = re.compile(r"([\\*_`\[\]<>])")
 _WHITESPACE = re.compile(r"[ \t\r\n\f]+")
 _NEEDS_BRACKETS = re.compile(r"[\s()]")
 _LANGUAGE = re.compile(r"(?:^|\s)language-([\w+#.-]+)")
 _BACKTICKS = re.compile(r"`+")
 _MAX_DEPTH = 120
+_MAX_URL = 2048
 
 
 def html_to_markdown(html: str, *, base_url: str | None = None, main_content: bool = True) -> str:
@@ -78,10 +79,14 @@ def html_to_markdown(html: str, *, base_url: str | None = None, main_content: bo
     """
     document = parse_html(html)
     base = base_url or ""
+    if len(base) > _MAX_URL:
+        base = ""
     base_element = document.css_first("base[href]")
     if base_element is not None:
-        base = _resolve(base, base_element.attrs["href"]) or base
-    converter = _Converter(base, main_content)
+        resolved = _resolve(base, base_element.attrs["href"])
+        if resolved is not None and len(resolved) <= _MAX_URL:
+            base = resolved
+    converter = _Converter(base, main_content, max(1_000_000, 2 * len(html)))
     try:
         return _content(document, converter, main_content)
     except RecursionError:
@@ -92,25 +97,40 @@ def _content(document: Element, converter: _Converter, main_content: bool) -> st
     body = document.css_first("body") or document
     if not main_content:
         return converter.render(body)
-    candidate = document.css_first("main, [role=main]")
+    mains = [main for main in document.css("main, [role=main]") if converter.visible(main)]
+    candidate = mains[0] if mains else None
     if candidate is None:
-        articles = document.css("article")
+        articles = [article for article in document.css("article") if converter.visible(article)]
         candidate = articles[0] if len(articles) == 1 else None
     if candidate is None:
         return converter.render(body)
-    chosen = converter.render(candidate)
+    chosen = converter.flatten(candidate)
     if len(chosen) >= 200:
-        return chosen
-    text = converter.render(body)
-    return text if len(text) > len(chosen) else chosen
+        return converter.render(candidate)
+    if len(converter.flatten(body)) > len(chosen):
+        return converter.render(body)
+    return converter.render(candidate)
 
 
 class _Converter:
-    def __init__(self, base: str, main_content: bool) -> None:
+    def __init__(self, base: str, main_content: bool, budget: int) -> None:
         self._base = base
         self._main_content = main_content
+        self._budget = budget
+        self._spent = 0
         self._depth = 0
         self._open: set[str] = set()
+
+    def visible(self, element: Element) -> bool:
+        return not self._hidden_within(element, None)
+
+    def _hidden_within(self, node: Element, root: Element | None) -> bool:
+        current: Element | None = node
+        while current is not None and current is not root:
+            if self._dropped(current):
+                return True
+            current = current.parent
+        return False
 
     def render(self, node: Element) -> str:
         return "\n\n".join(self._blocks(node))
@@ -130,7 +150,7 @@ class _Converter:
         run: list[str] = []
 
         def flush() -> None:
-            text = _paragraph("".join(run))
+            text = _paragraph(_join_pieces(run))
             run.clear()
             if text:
                 blocks.append(text)
@@ -218,7 +238,7 @@ class _Converter:
             self._open.discard(marker)
 
     def _inline_children(self, node: Element) -> str:
-        return "".join(self._inline(child) for child in node.children)
+        return _join_pieces([self._inline(child) for child in node.children])
 
     def flatten(self, node: Element) -> str:
         return _escape(_WHITESPACE.sub(" ", self._raw(node)))
@@ -251,16 +271,22 @@ class _Converter:
     def _link(self, element: Element) -> str:
         text = self._inline_children(element)
         url = _resolve_allowed(self._base, element.attrs.get("href"), _LINK_SCHEMES)
-        if url is None or not text.strip():
+        if url is None or not text.strip() or not self._spend(url):
             return text
         return _around(text, lambda body: f"[{body}]({_target(url)})")
 
     def _image(self, element: Element) -> str:
         alt = _escape(" ".join(element.attrs.get("alt", "").split()))
         url = _resolve_allowed(self._base, element.attrs.get("src"), _IMAGE_SCHEMES)
-        if url is None:
+        if url is None or not self._spend(url):
             return alt
         return f"![{alt}]({_target(url)})"
+
+    def _spend(self, url: str) -> bool:
+        if self._spent >= self._budget:
+            return False
+        self._spent += len(_target(url))
+        return True
 
     def _fence(self, element: Element) -> str:
         code = self._raw(element).strip("\n")
@@ -270,10 +296,7 @@ class _Converter:
 
     def _list(self, element: Element) -> str:
         ordered = element.tag == "ol"
-        try:
-            number = int(element.attrs.get("start", "1"))
-        except ValueError:
-            number = 1
+        number = _start(element.attrs.get("start"))
         items: list[str] = []
         for child in element.children:
             if not isinstance(child, Element) or child.tag != "li" or self._dropped(child):
@@ -291,10 +314,14 @@ class _Converter:
         for row in element.iter():
             if row.tag != "tr" or _ancestor(row, "table") is not element:
                 continue
+            if self._hidden_within(row, element):
+                continue
             cells = [
                 cell
                 for cell in row.children
-                if isinstance(cell, Element) and cell.tag in ("td", "th")
+                if isinstance(cell, Element)
+                and cell.tag in ("td", "th")
+                and not self._dropped(cell)
             ]
             if cells:
                 rows.append(cells)
@@ -373,9 +400,30 @@ def _resolve_allowed(base: str, value: str | None, schemes: frozenset[str]) -> s
     if value is None or not value.strip():
         return None
     url = _resolve(base, value)
-    if url is None or urlsplit(url).scheme not in schemes:
+    if url is None or len(url) > _MAX_URL:
         return None
-    return url
+    try:
+        scheme = urlsplit(url).scheme
+    except ValueError:
+        return None
+    return url if scheme in schemes else None
+
+
+def _join_pieces(pieces: list[str]) -> str:
+    text = ""
+    for piece in pieces:
+        if text.endswith("!") and piece.lstrip().startswith(("[", "![")):
+            text = text[:-1] + "\\!"
+        text += piece
+    return text
+
+
+def _start(value: str | None) -> int:
+    try:
+        number = int(value or "1")
+    except ValueError:
+        return 1
+    return number if 0 <= number <= 1_000_000_000 else 1
 
 
 def _language(pre: Element) -> str:
