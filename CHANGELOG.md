@@ -32,6 +32,9 @@ history, so they summarize each release rather than list every change.
 
 ### Fixed
 
+- MCP `fetch` and `stealth_fetch` deny downloads. An `attachment` response
+  no longer writes a file to the operator's download folder. The Python API,
+  CLI and `browser_*` sessions are unchanged.
 - `WebSkrapSession.cookies()` and `storage_state` keep a partitioned (CHIPS)
   cookie's `partitionKey`, in Playwright's format. Before, a saved partitioned
   cookie came back as an unpartitioned cookie.

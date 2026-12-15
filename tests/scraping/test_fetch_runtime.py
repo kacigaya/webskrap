@@ -10,7 +10,7 @@ from anyio import CancelScope, sleep, sleep_forever
 from webskrap import SessionConfig, WebSkrapSession
 from webskrap.config.profiles import get_profile
 from webskrap.driver.launch import CDPBrowser
-from webskrap.errors import WebSkrapError
+from webskrap.errors import ErrorCode, WebSkrapError
 from webskrap.scraping import fetch_runtime as module
 from webskrap.scraping.fetch_runtime import FetchRuntime
 
@@ -502,4 +502,46 @@ async def test_invalid_session_name_is_rejected(runtime, name) -> None:
     with pytest.raises(WebSkrapError, match="1-128 characters"):
         async with runtime.use(name, SessionConfig(), get_profile(None)):
             pytest.fail("invalid name accepted")
+    await runtime.close()
+
+
+async def test_fetch_sessions_deny_downloads_in_their_own_context(runtime: FetchRuntime) -> None:
+    async with runtime.use(None, SessionConfig(), get_profile(None)) as pooled:
+        pooled.browser.connection.send.assert_any_await(
+            "Browser.setDownloadBehavior",
+            {"behavior": "deny", "browserContextId": pooled._context_id},
+        )
+    async with runtime.use("crawl", SessionConfig(headless=False), get_profile(None)) as default:
+        assert default._context_id is None
+        default.browser.connection.send.assert_any_await(
+            "Browser.setDownloadBehavior", {"behavior": "deny"}
+        )
+    await runtime.close()
+
+
+async def test_failed_download_denial_never_hands_out_the_session(monkeypatch) -> None:
+    runtime = FetchRuntime()
+    contexts = count()
+
+    async def create(name, config, profile):
+        browser = MagicMock(spec=CDPBrowser)
+        browser.close = AsyncMock()
+
+        async def send(method, *_args, **_kwargs):
+            if method == "Browser.setDownloadBehavior":
+                raise WebSkrapError("connection lost")
+            return {"browserContextId": str(next(contexts))}
+
+        browser.connection = MagicMock()
+        browser.connection.send = AsyncMock(side_effect=send)
+        return WebSkrapSession(name=name, config=config, profile=profile, browser=browser)
+
+    monkeypatch.setattr(runtime.client, "_create_session", create)
+    entered = False
+    with pytest.raises(WebSkrapError, match="could not disable downloads") as error:
+        async with runtime.use(None, SessionConfig(), get_profile(None)):
+            entered = True
+    assert error.value.code is ErrorCode.INTERNAL
+    assert not entered
+    assert runtime.client._sessions == {}
     await runtime.close()

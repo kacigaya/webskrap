@@ -607,3 +607,65 @@ async def test_fetch_loads_resources_for_task(
                 else re.search(r'<div id="asset-result"[^>]*>([^<]+)</div>', other.text).group(1)
             )
             assert content == ("image loaded" if text_only else "image blocked")
+
+
+def _redirect_downloads(monkeypatch: pytest.MonkeyPatch, root: Path, name: str) -> Path:
+    downloads = root / name
+    downloads.mkdir()
+    config_home = root / f"{name}-config"
+    config_home.mkdir()
+    (config_home / "user-dirs.dirs").write_text(f'XDG_DOWNLOAD_DIR="{downloads}"\n')
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(config_home))
+    return downloads
+
+
+async def _wait_for_file(folder: Path) -> list[Path]:
+    for _ in range(150):
+        if files := list(folder.iterdir()):
+            return files
+        await asyncio.sleep(0.2)
+    return []
+
+
+@pytest.mark.skipif(
+    not sys.platform.startswith("linux"), reason="redirects the download folder with XDG"
+)
+@pytest.mark.parametrize("name", [None, "crawl"])
+async def test_mcp_fetch_writes_no_attachment_download(
+    test_server: str,
+    sandbox_supported: bool,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    name: str | None,
+) -> None:
+    control_dir = _redirect_downloads(monkeypatch, tmp_path, "control")
+    control_config = SessionConfig(
+        channel="chromium",
+        chromium_sandbox=sandbox_supported,
+        user_data_dir=tmp_path / "control-profile",
+    )
+    async with WebSkrapClient(default_config=control_config) as client:
+        session = await client.session("control")
+        requests = BrowserHandler.attachment_requests
+        with pytest.raises(WebSkrapError, match="ERR_ABORTED"):
+            await session.fetch(f"{test_server}/attachment")
+        assert BrowserHandler.attachment_requests == requests + 1
+        assert await _wait_for_file(control_dir)
+
+    mcp_dir = _redirect_downloads(monkeypatch, tmp_path, "mcp")
+    config = SessionConfig(
+        channel="chromium",
+        chromium_sandbox=sandbox_supported,
+        user_data_dir=tmp_path / "mcp-profile",
+    )
+    runtime = FetchRuntime()
+    try:
+        async with runtime.use(name, config, get_profile(None)) as session:
+            requests = BrowserHandler.attachment_requests
+            with pytest.raises(WebSkrapError, match="ERR_ABORTED"):
+                await session.fetch(f"{test_server}/attachment")
+            assert BrowserHandler.attachment_requests == requests + 1
+            await asyncio.sleep(3)
+        assert list(mcp_dir.iterdir()) == []
+    finally:
+        await runtime.close()

@@ -62,6 +62,7 @@ BLOCKS = Path(__file__).parent / "fixtures" / "blocks"
 
 class BrowserHandler(BaseHTTPRequestHandler):
     server_name = "BaseHTTP"
+    attachment_requests = 0
 
     def version_string(self) -> str:
         return self.server_name
@@ -94,6 +95,14 @@ class BrowserHandler(BaseHTTPRequestHandler):
             self.send_header("Content-Type", "image/svg+xml")
             self.end_headers()
             self.wfile.write(b'<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20"/>')
+            return
+        if self.path == "/attachment":
+            type(self).attachment_requests += 1
+            self.send_response(200)
+            self.send_header("Content-Type", "application/octet-stream")
+            self.send_header("Content-Disposition", 'attachment; filename="webskrap-probe.txt"')
+            self.end_headers()
+            self.wfile.write(b"webskrap download probe\n")
             return
         if self.path in ("/empty-404", "/empty-500"):
             self.send_response(int(self.path.rsplit("-", 1)[1]))
