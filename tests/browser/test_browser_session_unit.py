@@ -760,6 +760,28 @@ def test_close_deletes_the_profile_unless_the_session_keeps_it(
     assert not (root / "kept").exists()
 
 
+def test_close_retries_while_the_profile_is_still_locked(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    _stub_session_launch(monkeypatch, tmp_path)
+    monkeypatch.setattr(browser_session, "_terminate", lambda *_args: None)
+    monkeypatch.setattr(browser_session.time, "sleep", lambda _s: None)
+    real_rmtree = browser_session.shutil.rmtree
+    calls: list[Path] = []
+
+    def locked_once(path: Path) -> None:
+        calls.append(path)
+        if len(calls) == 1:
+            raise PermissionError("in use")
+        real_rmtree(path)
+
+    monkeypatch.setattr(browser_session.shutil, "rmtree", locked_once)
+    asyncio.run(browser_session.open_session("temp"))
+    assert browser_session.close_session("temp")["deleted_data"] is True
+    assert len(calls) == 2
+    assert not (tmp_path / "browser" / "temp").exists()
+
+
 def test_open_keeps_the_event_loop_running_during_launch(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
