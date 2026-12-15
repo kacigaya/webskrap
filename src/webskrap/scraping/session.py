@@ -28,6 +28,7 @@ from webskrap.config.search import SearchEngine
 from webskrap.display import VirtualDisplay
 from webskrap.driver import cdp_dom, cdp_setup
 from webskrap.driver.cdp import CDPPage
+from webskrap.driver.cdp_setup import HopGate
 from webskrap.driver.launch import CDPBrowser
 from webskrap.driver.polling import poll
 from webskrap.driver.private_net import PrivateNetGuard
@@ -35,7 +36,8 @@ from webskrap.errors import (
     ErrorCode,
     WebSkrapError,
 )
-from webskrap.scraping.results import FetchResult, Link, SearchResult
+from webskrap.scraping.discovery import discover
+from webskrap.scraping.results import FetchResult, Link, MapResult, SearchResult
 from webskrap.scraping.search import parse_results, resolve_redirects, search_url
 from webskrap.security.urls import validate_url
 
@@ -137,7 +139,7 @@ class WebSkrapSession:
         """Close the session, so a failing block still releases the browser."""
         await self.close()
 
-    async def new_page(self, *, text_only: bool = False) -> CDPPage:
+    async def new_page(self, *, text_only: bool = False, _hops: HopGate | None = None) -> CDPPage:
         """Open a page with the session's profile and policies applied.
 
         With the auto resource policy, text_only skips images, fonts and media.
@@ -154,7 +156,7 @@ class WebSkrapSession:
                         "resource_policy": ResourcePolicy.LITE if text_only else ResourcePolicy.ALL
                     }
                 )
-            await cdp_setup.prepare_page(page, config, self.profile, self.guard)
+            await cdp_setup.prepare_page(page, config, self.profile, self.guard, _hops)
         except BaseException:
             with CancelScope(shield=True):
                 await self.close_page(page)
@@ -174,10 +176,10 @@ class WebSkrapSession:
 
     @asynccontextmanager
     async def _open_page(
-        self, *, text_only: bool = False
+        self, *, text_only: bool = False, hops: HopGate | None = None
     ) -> AsyncIterator[tuple[CDPPage, EventRecorder]]:
         """Yield a new page that records documents, and close it on exit."""
-        page = await self.new_page(text_only=text_only)
+        page = await self.new_page(text_only=text_only, _hops=hops)
         documents = record_documents(page)
         try:
             yield page, documents
@@ -202,6 +204,7 @@ class WebSkrapSession:
         solve_datadome: bool | None = None,
         solve_perimeterx: bool | None = None,
         solve_recaptcha: bool | None = None,
+        _hops: HopGate | None = None,
     ) -> FetchResult:
         """Open ``url`` in a new page, read it, and close the page.
 
@@ -265,7 +268,10 @@ class WebSkrapSession:
             raise WebSkrapError("ready_selector cannot be blank", code=ErrorCode.USAGE)
         started = time.perf_counter()
         timeout_s = (timeout_ms or self.config.navigation_timeout_ms) / 1000
-        async with self._open_page(text_only=text_only and not screenshot) as (page, documents):
+        async with self._open_page(text_only=text_only and not screenshot, hops=_hops) as (
+            page,
+            documents,
+        ):
             try:
                 deadline = time.monotonic() + timeout_s
                 response = await page.goto(url, wait_until=wait_until, timeout_s=timeout_s)
@@ -298,14 +304,12 @@ class WebSkrapSession:
                     _EXTRACT_SCRIPT,
                     {
                         "text_only": text_only,
-                        "max_links": (
-                            max_links if include_links and self.config.java_script_enabled else None
-                        ),
+                        "max_links": (max_links if include_links else None),
                     },
                 )
                 screenshot_path = await _maybe_screenshot(page, screenshot)
                 cookies = await self.cookies()
-                self._raise_if_private(page)
+                self._raise_if_refused(page, _hops)
                 return FetchResult(
                     url=url,
                     final_url=(
@@ -328,17 +332,81 @@ class WebSkrapSession:
                 )
             except Exception as exc:
                 if not (isinstance(exc, WebSkrapError) and exc.code is ErrorCode.PRIVATE_NETWORK):
-                    self._raise_if_private(page, exc)
+                    self._raise_if_refused(page, _hops, exc)
                 raise
 
-    def _raise_if_private(self, page: CDPPage, cause: BaseException | None = None) -> None:
-        """Raise ``private_network`` when the page's main frame reached a non-public host.
+    def _raise_if_refused(
+        self, page: CDPPage, hops: HopGate | None, cause: BaseException | None = None
+    ) -> None:
+        """Raise when the page's main frame reached a refused host or hop.
 
         ``cause`` is the exception the fetch was already failing with, if any.
         """
         if self.guard is not None and (url := self.guard.blocked.get(page.target_id)):
             msg = f"navigation to a private or local address was blocked: {url}"
             raise WebSkrapError(msg, code=ErrorCode.PRIVATE_NETWORK) from cause
+        if hops is None or hops.refusal is None:
+            return
+        if hops.refusal == "private_network":
+            raise WebSkrapError(
+                "navigation to a private or local address was blocked",
+                code=ErrorCode.PRIVATE_NETWORK,
+            ) from cause
+        msg = f"navigation was refused: {hops.refusal}"
+        raise WebSkrapError(msg, code=ErrorCode.NAVIGATION) from cause
+
+    async def map(
+        self,
+        url: str,
+        *,
+        limit: int = 5000,
+        include_subdomains: bool = False,
+        sitemap: bool = True,
+        page_links: bool = True,
+        max_seconds: float | None = None,
+    ) -> MapResult:
+        """List the URLs of ``url``'s site from its robots.txt, sitemaps and links.
+
+        Fetches robots.txt, then the sitemaps it names (or ``/sitemap.xml``, then
+        ``/sitemap_index.xml``), then loads ``url`` once for its links. Only the
+        start page is loaded; no other page is. Every request follows the
+        robots.txt rules of its origin and stays in scope. Entries that robots.txt
+        disallows are still listed.
+
+        Args:
+            url: Start URL, http or https.
+            limit: Most entries to return; discovery stops there with ``limit``.
+            include_subdomains: Also keep hosts under the start host.
+            sitemap: Read the site's sitemaps.
+            page_links: Load the start page and list its links.
+            max_seconds: One deadline over every read. When it passes, the entries
+                found so far are returned with ``stop_reason="deadline"``.
+
+        Returns:
+            A :class:`~webskrap.scraping.results.MapResult`, in discovery order.
+
+        Raises:
+            WebSkrapError: If the session is closed, the URL or ``limit`` is
+                unusable (``usage``), or the start page is refused under the MCP
+                private-network guard (``private_network``).
+        """
+        self._ensure_open()
+        return await discover(
+            self,
+            url,
+            limit=limit,
+            include_subdomains=include_subdomains,
+            sitemap=sitemap,
+            page_links=page_links,
+            max_seconds=max_seconds,
+        )
+
+    async def _deny_downloads(self) -> None:
+        """Refuse downloads in this session's context, or the default context when it has none."""
+        params: dict[str, Any] = {"behavior": "deny"}
+        if self._context_id is not None:
+            params["browserContextId"] = self._context_id
+        await self.browser.connection.send("Browser.setDownloadBehavior", params)
 
     async def search(
         self,

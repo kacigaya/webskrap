@@ -11,6 +11,13 @@ history, so they summarize each release rather than list every change.
 
 ### Added
 
+- `map`: `client.map()`, `session.map()` and `webskrap map URL` list a site's
+  URLs from robots.txt, its sitemaps (gzip and sitemap indexes included) and
+  the start page's links, in discovery order. Discovery stops at `limit` or
+  `max_seconds`, and `stop_reason` names the cap. Sitemap and robots reads go
+  through a helper page, so every request and redirect hop follows the scope,
+  robots.txt and private-network rules. `client.map()` refuses downloads in
+  its own session.
 - Markdown output: `html_to_markdown()` converts HTML to Markdown, with
   `FetchResult.markdown()` for a fetched page. CLI `fetch --markdown` and MCP
   `fetch`/`stealth_fetch` `markdown=true` return it. The converter keeps the

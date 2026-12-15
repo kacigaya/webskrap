@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel, Field, PrivateAttr
 
@@ -211,3 +211,26 @@ def shape_search_result(result: SearchResult) -> dict[str, Any]:
         "elapsed_ms": round(result.timings.get("elapsed_ms", 0.0), 1),
         "cookie_notice_declined": result.cookie_notice_declined,
     }
+
+
+class MapEntry(BaseModel):
+    """One URL that :meth:`WebSkrapSession.map` found, and where it came from."""
+
+    url: str
+    source: Literal["sitemap", "page"]
+    lastmod: str | None = None
+
+
+class MapResult(BaseModel):
+    """The URLs of a site, in discovery order.
+
+    ``truncated`` is True when discovery stopped at a cap or the deadline;
+    ``stop_reason`` names it (``limit``, ``deadline``, ``documents``,
+    ``pending``, ``start_off_scope`` or ``start_robots``), or is None.
+    """
+
+    url: str
+    entries: list[MapEntry] = Field(default_factory=list)
+    total: int
+    truncated: bool
+    stop_reason: str | None = None

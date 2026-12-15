@@ -725,6 +725,7 @@ def test_schema_describes_the_whole_command_tree() -> None:
     assert {
         "fetch",
         "search",
+        "map",
         "doctor",
         "install",
         "profiles",
