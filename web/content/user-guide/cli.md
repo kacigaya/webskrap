@@ -309,6 +309,7 @@ status names the kind of failure, and JSON carries the same name in `code`:
 | 9    | `stale_ref`           |
 | 10   | `path_rejected`       |
 | 11   | `blocked`             |
+| 12   | `private_network`     |
 
 `open URL` and `goto` take `--decline-cookies` and the four `--solve-*` flags.
 For a checkbox inside a form, `webskrap browser solve-captcha` clicks it and

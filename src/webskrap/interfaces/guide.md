@@ -300,6 +300,7 @@ or a live desktop stream. Headless rendering needs no Xvfb.
 | `browser_launch` | Run `webskrap install`. Fetch and search already fall back from `chrome` to Edge and bundled Chromium. |
 | `sandbox` | Check user namespaces and AppArmor for the browser executable; restore sandbox support. |
 | `path_rejected` | Paths are relative to a confined root. |
+| `private_network` | A redirect or script navigation reached a private or local address, so the page was not returned. Use a public URL. The operator can set `WEBSKRAP_ALLOW_PRIVATE_NET=1` on the server. |
 | `blocked` | A challenge or block page loaded. Follow the hint: `virtual_display=True`, another exit IP, or a persistent `user_data_dir`. For Cloudflare's checkbox, `solve_cloudflare=True`; for DataDome's slider, `solve_datadome=True`; for HUMAN's Press & Hold, `solve_perimeterx=True`; for a reCAPTCHA or hCaptcha checkbox, `solve_recaptcha=True`. If the hint says the flag was on and did not clear it, do not retry with it. |
 | `usage` | Re-read the argument's documented values. |
 
@@ -311,6 +312,20 @@ those roots). Absolute paths and traversal are rejected. The sandbox switch is a
 environment variable and never a tool argument, so a page cannot argue a model
 into disabling it. The only CAPTCHA handling is the opt-in Turnstile click, DataDome slider drag, HUMAN Press & Hold and reCAPTCHA/hCaptcha checkbox click; no
 login-wall bypass. Use it responsibly.
+
+`fetch`, `stealth_fetch` and `search` refuse private and local targets unless the
+server runs with `WEBSKRAP_ALLOW_PRIVATE_NET=1`. The guard judges each host by
+the addresses it resolves to. It judges every page navigation and redirect. On
+Chromium builds without Local Network Access, it also judges every request of the
+page, its iframes and workers. On Chrome 158 and later, Chromium blocks the other
+requests itself. The server resolves names itself and fails closed: a name that
+does not resolve, or does not answer within 2 seconds, is refused. Answers are
+cached for 60 seconds. A blocked main-frame hop raises `private_network`; a
+blocked iframe fails without failing the page. Limits: `browser_*` sessions check
+only the URL they open. DNS rebinding can change the answer after the check. With
+a proxy, the server still resolves names, so the proxy may reach another address.
+Blind requests (an image or a no-CORS request) to a private address are not
+verified on Chrome 158 and later.
 
 ## Python batch fetching
 

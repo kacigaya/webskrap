@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import asyncio
+import socket
+import time
 
 import pytest
 
@@ -114,14 +116,30 @@ def test_reject_private_network_allows_public_and_non_network(
     asyncio.run(reject_private_network(url))
 
 
-def test_reject_private_network_unresolvable_host_defers_to_browser(
+def test_reject_private_network_unresolvable_host_fails_closed(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    # .invalid never resolves: the DNS failure must not become a rejection,
-    # or every typo would misreport as a policy block.
     monkeypatch.delenv(PRIVATE_NET_ENV, raising=False)
 
-    asyncio.run(reject_private_network("https://nonexistent.invalid/"))
+    def unresolvable(hostname: str) -> list[str]:
+        raise socket.gaierror(socket.EAI_NONAME, "not known")
+
+    monkeypatch.setattr("webskrap.security.urls._resolved_addresses", unresolvable)
+
+    with pytest.raises(WebSkrapError, match="host did not resolve") as caught:
+        asyncio.run(reject_private_network("https://nonexistent.invalid/"))
+    assert caught.value.code is ErrorCode.NAVIGATION
+
+
+@pytest.mark.parametrize("answer", [["127.0.0.1"], ["8.8.8.8", "10.0.0.5"]])
+def test_reject_private_network_blocks_names_with_any_private_answer(
+    monkeypatch: pytest.MonkeyPatch, answer: list[str]
+) -> None:
+    monkeypatch.delenv(PRIVATE_NET_ENV, raising=False)
+    monkeypatch.setattr("webskrap.security.urls._resolved_addresses", lambda _host: answer)
+
+    with pytest.raises(WebSkrapError, match="private or local hosts are blocked"):
+        asyncio.run(reject_private_network("https://internal.example/"))
 
 
 def test_reject_private_network_opt_out_allows_loopback(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -142,6 +160,9 @@ def test_private_block_is_usage_with_opt_out_hint(monkeypatch: pytest.MonkeyPatc
 
 def test_validate_mcp_url_combines_both_checks(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv(PRIVATE_NET_ENV, raising=False)
+    monkeypatch.setattr(
+        "webskrap.security.urls._resolved_addresses", lambda _host: ["93.184.216.34"]
+    )
 
     with pytest.raises(WebSkrapError):
         asyncio.run(validate_mcp_url("file:///etc/passwd"))
@@ -155,11 +176,37 @@ def test_private_network_resolves_decoded_public_hostname(monkeypatch: pytest.Mo
     monkeypatch.delenv(PRIVATE_NET_ENV, raising=False)
     hosts: list[str] = []
 
-    def resolve(hostname: str) -> bool:
+    def resolve(hostname: str) -> list[str]:
         hosts.append(hostname)
-        return False
+        return ["93.184.216.34"]
 
-    monkeypatch.setattr("webskrap.security.urls._resolve_blocked", resolve)
+    monkeypatch.setattr("webskrap.security.urls._resolved_addresses", resolve)
     url = "https://%65xample.com/path%20name"
     assert asyncio.run(validate_mcp_url(url)) == url
     assert hosts == ["example.com"]
+
+
+def test_mcp_resolution_past_its_deadline_fails_closed_as_navigation(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delenv(PRIVATE_NET_ENV, raising=False)
+    monkeypatch.setattr("webskrap.security.urls.RESOLVE_TIMEOUT_S", 0.05)
+
+    def stalled(hostname: str) -> list[str]:
+        time.sleep(0.5)
+        return ["93.184.216.34"]
+
+    monkeypatch.setattr("webskrap.security.urls._resolved_addresses", stalled)
+
+    with pytest.raises(WebSkrapError, match="host did not resolve") as caught:
+        asyncio.run(validate_mcp_url("https://slow.example/"))
+    assert caught.value.code is ErrorCode.NAVIGATION
+
+
+def test_mcp_resolution_with_no_answers_fails_closed(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv(PRIVATE_NET_ENV, raising=False)
+    monkeypatch.setattr("webskrap.security.urls._resolved_addresses", lambda _host: [])
+
+    with pytest.raises(WebSkrapError, match="host did not resolve") as caught:
+        asyncio.run(validate_mcp_url("https://empty.example/"))
+    assert caught.value.code is ErrorCode.NAVIGATION

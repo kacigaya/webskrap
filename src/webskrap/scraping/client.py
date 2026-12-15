@@ -32,6 +32,7 @@ from webskrap.config.search import SearchEngine
 from webskrap.display import VirtualDisplay
 from webskrap.driver import cdp_setup
 from webskrap.driver.launch import launch
+from webskrap.driver.private_net import PrivateNetGuard, isolation_for
 from webskrap.errors import (
     ErrorCode,
     WebSkrapError,
@@ -439,6 +440,7 @@ class WebSkrapClient:
 
         display = None
         browser = None
+        guard = None
         try:
             if config.gpu is GpuBackend.MESA:
                 require_lavapipe()
@@ -458,6 +460,8 @@ class WebSkrapClient:
                 timeout_s=config.timeout_ms / 1000,
             )
             browser.connection.default_timeout_s = config.default_timeout_ms / 1000
+            if config.private_net_guard:
+                guard = PrivateNetGuard(isolation_for(config, browser.product))
             if display is not None and sys.platform == "darwin":
                 from webskrap.display import _macos
 
@@ -466,7 +470,7 @@ class WebSkrapClient:
                 await _macos.place_browser(
                     browser.connection, display.origin, screen.width, screen.height, args
                 )
-            await cdp_setup.prepare_browser(browser, config, profile)
+            await cdp_setup.prepare_browser(browser, config, profile, guard)
             if state is not None:
                 await cdp_setup.apply_storage_state(browser, state)
         except BaseException:
@@ -478,7 +482,12 @@ class WebSkrapClient:
                     await display.stop()
             raise
         return WebSkrapSession(
-            name=name, browser=browser, config=config, profile=profile, display=display
+            name=name,
+            browser=browser,
+            config=config,
+            profile=profile,
+            display=display,
+            guard=guard,
         )
 
     async def _headless_clean_user_agent(

@@ -30,6 +30,7 @@ from webskrap.driver import cdp_dom, cdp_setup
 from webskrap.driver.cdp import CDPPage
 from webskrap.driver.launch import CDPBrowser
 from webskrap.driver.polling import poll
+from webskrap.driver.private_net import PrivateNetGuard
 from webskrap.errors import (
     ErrorCode,
     WebSkrapError,
@@ -107,6 +108,7 @@ class WebSkrapSession:
         profile: BrowserProfile,
         display: VirtualDisplay | None = None,
         context_id: str | None = None,
+        guard: PrivateNetGuard | None = None,
     ) -> None:
         """Adopt a launched browser; :meth:`WebSkrapClient.session` calls this.
 
@@ -119,6 +121,7 @@ class WebSkrapSession:
         self.profile = profile
         self._display = display
         self._context_id = context_id
+        self.guard = guard
         self._closed = False
 
     async def __aenter__(self) -> WebSkrapSession:
@@ -151,7 +154,7 @@ class WebSkrapSession:
                         "resource_policy": ResourcePolicy.LITE if text_only else ResourcePolicy.ALL
                     }
                 )
-            await cdp_setup.prepare_page(page, config, self.profile)
+            await cdp_setup.prepare_page(page, config, self.profile, self.guard)
         except BaseException:
             with CancelScope(shield=True):
                 await self.close_page(page)
@@ -160,6 +163,10 @@ class WebSkrapSession:
 
     async def close_page(self, page: CDPPage) -> None:
         """Close a page from :meth:`new_page`. Idempotent."""
+        if self.guard is not None:
+            self.guard.blocked.pop(page.target_id, None)
+        if self.browser.popups is not None:
+            self.browser.popups.forget(page.target_id)
         with suppress(WebSkrapError):
             await self.browser.connection.send(
                 "Target.closeTarget", {"targetId": page.target_id}, timeout_s=5
@@ -248,8 +255,9 @@ class WebSkrapSession:
         Raises:
             WebSkrapError: If the session is closed, the readiness selector is
                 blank or invalid (``usage``), a known challenge is detected
-                (``blocked``), the network fails (``navigation``), or a wait
-                runs out (``timeout``).
+                (``blocked``), a main-frame hop reaches a private address under
+                the MCP guard (``private_network``), the network fails
+                (``navigation``), or a wait runs out (``timeout``).
         """
         self._ensure_open()
         url = validate_url(url)
@@ -258,64 +266,79 @@ class WebSkrapSession:
         started = time.perf_counter()
         timeout_s = (timeout_ms or self.config.navigation_timeout_ms) / 1000
         async with self._open_page(text_only=text_only and not screenshot) as (page, documents):
-            deadline = time.monotonic() + timeout_s
-            response = await page.goto(url, wait_until=wait_until, timeout_s=timeout_s)
-            solving = {
-                "solve_cloudflare": _override(solve_cloudflare, self.config.solve_cloudflare),
-                "solve_datadome": _override(solve_datadome, self.config.solve_datadome),
-                "solve_perimeterx": _override(solve_perimeterx, self.config.solve_perimeterx),
-                "solve_recaptcha": _override(solve_recaptcha, self.config.solve_recaptcha),
-            }
-            response = await settle(
-                page, documents, response, wait_until=wait_until, deadline=deadline, **solving
-            )
-            headers = response_headers(response)
-            status = response_status(response)
-            await raise_for_challenge(page, headers, status, deadline=deadline, solving=solving)
-            declined = await self._decline_after_navigation(
-                page, wait_until, decline_cookies=decline_cookies
-            )
-            if ready_selector is not None:
-                await _wait_visible(
-                    page,
-                    ready_selector,
-                    timeout_s=timeout_s,
-                    headers=headers,
-                    status=status,
-                    solving=solving,
+            try:
+                deadline = time.monotonic() + timeout_s
+                response = await page.goto(url, wait_until=wait_until, timeout_s=timeout_s)
+                solving = {
+                    "solve_cloudflare": _override(solve_cloudflare, self.config.solve_cloudflare),
+                    "solve_datadome": _override(solve_datadome, self.config.solve_datadome),
+                    "solve_perimeterx": _override(solve_perimeterx, self.config.solve_perimeterx),
+                    "solve_recaptcha": _override(solve_recaptcha, self.config.solve_recaptcha),
+                }
+                response = await settle(
+                    page, documents, response, wait_until=wait_until, deadline=deadline, **solving
                 )
-            await raise_for_challenge(page, headers, status, deadline=deadline, solving=solving)
-            state = await page.evaluate(
-                _EXTRACT_SCRIPT,
-                {
-                    "text_only": text_only,
-                    "max_links": (
-                        max_links if include_links and self.config.java_script_enabled else None
+                headers = response_headers(response)
+                status = response_status(response)
+                await raise_for_challenge(page, headers, status, deadline=deadline, solving=solving)
+                declined = await self._decline_after_navigation(
+                    page, wait_until, decline_cookies=decline_cookies
+                )
+                if ready_selector is not None:
+                    await _wait_visible(
+                        page,
+                        ready_selector,
+                        timeout_s=timeout_s,
+                        headers=headers,
+                        status=status,
+                        solving=solving,
+                    )
+                await raise_for_challenge(page, headers, status, deadline=deadline, solving=solving)
+                state = await page.evaluate(
+                    _EXTRACT_SCRIPT,
+                    {
+                        "text_only": text_only,
+                        "max_links": (
+                            max_links if include_links and self.config.java_script_enabled else None
+                        ),
+                    },
+                )
+                screenshot_path = await _maybe_screenshot(page, screenshot)
+                cookies = await self.cookies()
+                self._raise_if_private(page)
+                return FetchResult(
+                    url=url,
+                    final_url=(
+                        response.get("url", url)
+                        if state["url"] == "chrome-error://chromewebdata/"
+                        else state["url"]
                     ),
-                },
-            )
-            screenshot_path = await _maybe_screenshot(page, screenshot)
-            cookies = await self.cookies()
-            return FetchResult(
-                url=url,
-                final_url=(
-                    response.get("url", url)
-                    if state["url"] == "chrome-error://chromewebdata/"
-                    else state["url"]
-                ),
-                status=status,
-                ok=_http_ok(status),
-                headers=headers,
-                text=state["text"],
-                text_only=text_only,
-                title=state["title"],
-                cookies=cookies,
-                timings={"elapsed_ms": (time.perf_counter() - started) * 1000},
-                screenshot_path=screenshot_path,
-                cookie_notice_declined=declined,
-                links=[Link(**link) for link in state["links"]],
-                links_total=state["links_total"],
-            )
+                    status=status,
+                    ok=_http_ok(status),
+                    headers=headers,
+                    text=state["text"],
+                    text_only=text_only,
+                    title=state["title"],
+                    cookies=cookies,
+                    timings={"elapsed_ms": (time.perf_counter() - started) * 1000},
+                    screenshot_path=screenshot_path,
+                    cookie_notice_declined=declined,
+                    links=[Link(**link) for link in state["links"]],
+                    links_total=state["links_total"],
+                )
+            except Exception as exc:
+                if not (isinstance(exc, WebSkrapError) and exc.code is ErrorCode.PRIVATE_NETWORK):
+                    self._raise_if_private(page, exc)
+                raise
+
+    def _raise_if_private(self, page: CDPPage, cause: BaseException | None = None) -> None:
+        """Raise ``private_network`` when the page's main frame reached a non-public host.
+
+        ``cause`` is the exception the fetch was already failing with, if any.
+        """
+        if self.guard is not None and (url := self.guard.blocked.get(page.target_id)):
+            msg = f"navigation to a private or local address was blocked: {url}"
+            raise WebSkrapError(msg, code=ErrorCode.PRIVATE_NETWORK) from cause
 
     async def search(
         self,

@@ -202,6 +202,7 @@ class FetchRuntime:
                 config=config,
                 profile=owner.profile,
                 context_id=context_id,
+                guard=owner.guard,
             )
             try:
                 if cancelled is not None:

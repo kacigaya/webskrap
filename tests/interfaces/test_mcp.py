@@ -26,6 +26,13 @@ from webskrap.scraping.session import WebSkrapSession
 from webskrap.security.paths import MCP_PROFILE_DIR_ENV, OUTPUT_DIR_ENV
 
 
+@pytest.fixture(autouse=True)
+def public_dns(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(
+        "webskrap.security.urls._resolved_addresses", lambda _host: ["93.184.216.34"]
+    )
+
+
 class _FakeClient(FakeClient):
     calls: list[dict[str, Any]] = []
 
@@ -763,6 +770,21 @@ def test_private_opt_out_reaches_the_client(monkeypatch: Any) -> None:
     asyncio.run(mcp_server.fetch("http://127.0.0.1:8000/"))
 
     assert _FakeClient.calls[0]["url"] == "http://127.0.0.1:8000/"
+
+
+@pytest.mark.parametrize(("opt_out", "guarded"), [(False, True), (True, False)])
+def test_stealth_fetch_guards_redirects_unless_the_operator_opts_out(
+    monkeypatch: Any, opt_out: bool, guarded: bool
+) -> None:
+    _fake_client(monkeypatch)
+    if opt_out:
+        monkeypatch.setenv("WEBSKRAP_ALLOW_PRIVATE_NET", "1")
+    else:
+        monkeypatch.delenv("WEBSKRAP_ALLOW_PRIVATE_NET", raising=False)
+
+    asyncio.run(mcp_server.stealth_fetch("https://example.test/"))
+
+    assert _FakeClient.calls[0]["config"].private_net_guard is guarded
 
 
 def test_browser_goto_rejects_unfetchable_targets(monkeypatch: Any, tmp_path: Path) -> None:
