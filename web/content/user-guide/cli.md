@@ -106,6 +106,25 @@ loads the start page once for its links. It prints one JSON object: `entries`
 that robots.txt disallows are still listed. `map` refuses downloads in the
 browser it starts.
 
+## Crawl a site
+
+```bash
+webskrap crawl https://example.com --max-pages 20 --max-depth 2
+webskrap crawl https://example.com/docs --include-path /docs --exclude-path /docs/archive --output text
+```
+
+`crawl` reads pages breadth-first, depth by depth, and prints one JSON object
+per line as each page finishes, then one line with `stop_reason`. A page line has
+`url`, `final_url`, `depth`, `status`, `title`, `content`, `truncated` and
+`error` (`code` and `message`, or null). `--output` picks `markdown` (the default),
+`text` or `html`. `--max-chars` cuts each page's content and sets `truncated`.
+Links are followed only when they stay in scope, pass the path filters, are not
+binary files and robots.txt allows them. `--ignore-robots` turns robots.txt off.
+The command exits 0 when at least one page was read. Otherwise it exits with
+the status of the failure kind (for example 11 for `blocked`), or 4 when the
+kinds differ. Each page opens its own tab, and the crawl ends when the command
+does.
+
 ## Text and stdout
 
 Print the fetched content to stdout:

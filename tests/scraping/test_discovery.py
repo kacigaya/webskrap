@@ -8,7 +8,7 @@ import pytest
 
 from webskrap import SessionConfig, WebSkrapClient
 from webskrap.driver.cdp_setup import HopGate
-from webskrap.scraping import discovery, sitemap
+from webskrap.scraping import discovery, site_policy, sitemap
 from webskrap.scraping.results import Link
 from webskrap.scraping.session import WebSkrapSession
 from webskrap.scraping.site_fetch import Resource
@@ -55,6 +55,7 @@ def _reader(monkeypatch: pytest.MonkeyPatch, session: _Session, delay: float = 0
         return session.docs.get(url, Resource(status=404, content_type="text/plain"))
 
     monkeypatch.setattr(discovery, "read_resource", read)
+    monkeypatch.setattr(site_policy, "read_resource", read)
 
 
 async def _map(session: _Session, url: str = "https://site.test/", **options: Any) -> Any:
@@ -88,7 +89,7 @@ async def _map(session: _Session, url: str = "https://site.test/", **options: An
     ],
 )
 def test_robots_status_rules(resource: Resource, allowed: bool) -> None:
-    rules = discovery._robots_rules(resource)
+    rules = site_policy.robots_rules(resource)
 
     assert rules.allows("/x") is allowed
 
@@ -222,6 +223,7 @@ async def test_deadline_keeps_entries_found_so_far(monkeypatch: pytest.MonkeyPat
         return session.docs.get(url, Resource(status=404, content_type="text/plain"))
 
     monkeypatch.setattr(discovery, "read_resource", read)
+    monkeypatch.setattr(site_policy, "read_resource", read)
 
     result = await _map(session, page_links=False, max_seconds=0.3)
 
@@ -231,7 +233,7 @@ async def test_deadline_keeps_entries_found_so_far(monkeypatch: pytest.MonkeyPat
 
 @pytest.mark.asyncio
 async def test_origin_cap_refuses_robots_for_extra_origins(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(discovery, "MAX_ORIGINS", 1)
+    monkeypatch.setattr(site_policy, "MAX_ORIGINS", 1)
     docs = {
         "https://site.test/robots.txt": _robots("Sitemap: https://site.test/s.xml\n"),
         "https://site.test/s.xml": _doc(_urlset("https://site.test/kept")),
