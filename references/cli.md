@@ -9,8 +9,7 @@ for arguments and help text.
 `webskrap fetch` runs headless Chrome through WebSkrap's own CDP client. `webskrap install`
 downloads Chrome for Testing into the user cache folder
 (`WEBSKRAP_BROWSERS_PATH` overrides it); `--force` downloads it again. `doctor` reports
-readiness, browser identity, host CPU architecture, and Fontconfig family count.
-It warns when the host timezone is UTC. `fetch` and `search` try Chrome, Edge,
+readiness and fingerprint gaps. `fetch` and `search` try Chrome, Edge,
 then Chrome for Testing when a channel cannot launch. `schema` describes commands
 as JSON.
 
@@ -34,13 +33,13 @@ long page. Do not re-fetch with an ever larger limit.
 
 Pass `--ready-selector '#content'` (CSS or a snapshot ref) to wait for visible content after consent
 dismissal. `--timeout-ms` applies separately to navigation and the readiness wait.
-A missing selector exits 3 (`timeout`). A known challenge or block page
-(DataDome, Cloudflare, HUMAN, Akamai, Fastly, AWS WAF, and reCAPTCHA or hCaptcha on a 403, 429 or 503 page) exits 11 (`blocked`) without retrying,
-including one served with HTTP 200.
+A missing selector exits 3 (`timeout`). A known challenge or block page exits
+11 (`blocked`) without retrying, including one served with HTTP 200.
 Ordinary HTTP error pages still return a result with `ok: false`.
 
 `webskrap search` loads a results page through the same stealth path and
-prints the organic hits. `--engine` is `bing` (default) or `ddg`.
+prints the organic hits. `--engine` is `bing` (default), `ddg` or `google`
+(needs `--virtual-display`).
 
 ```bash
 webskrap search "example domain"
@@ -50,9 +49,11 @@ webskrap search "example domain" --engine bing --max-results 5 --format json
 A `blocked` failure (exit 11) means the engine served a bot challenge; switch
 engine, reuse `--user-data-dir`, or change exit IP instead of retrying.
 
-On Linux ARM64, the `chrome` channel may be unavailable. `fetch` retries a
-failed launch with Chrome for Testing. Pass `--channel chromium` to avoid the
-first attempt.
+`fetch --markdown` prints Markdown; it cannot be combined with `--text-only`.
+`webskrap map URL` prints one JSON object. `webskrap crawl URL` prints JSON
+Lines, one page per line, then `{"stop_reason": ...}`, and exits 0 when at
+least one page was read. `--output`, `--max-chars`, `--include-path`,
+`--exclude-path` and `--ignore-robots` shape a crawl.
 
 `--profile-mode` sets how much of the profile pages see: `native` (default),
 `locale` or `full`. See the Python API reference.
@@ -81,9 +82,6 @@ reopening a running session with a different value is refused.
 ```bash
 webskrap browser open https://example.com --decline-cookies
 webskrap browser goto https://example.com --solve-cloudflare
-webskrap browser goto https://example.com --solve-datadome
-webskrap browser goto https://example.com --solve-perimeterx
-webskrap browser goto https://example.com --solve-recaptcha
 webskrap browser solve-captcha
 webskrap browser snapshot
 webskrap browser click e15
@@ -94,6 +92,9 @@ webskrap browser screenshot page.png --full-page
 webskrap browser screenshot button.png --target e15   # one element
 webskrap browser close
 ```
+
+`goto` and `open` also take `--solve-datadome`, `--solve-perimeterx` and
+`--solve-recaptcha`.
 
 `click`, `dblclick` and `type` use human mouse and keystroke timing (wheel
 scrolling, a curved cursor path, a human button hold, spaced keys) and refuse
@@ -138,10 +139,7 @@ machine, for example in T3 Code Preview, or through a private port forward.
 The token is in the fragment; anyone with the link and the port can see the
 viewport. `--allow-scroll` adds wheel and key scrolling. `--allow-control`
 adds clicks and typing, so share it only with people trusted to act in the
-session. The viewer follows the current tab, streams page changes, and
-settles to a lossless frame when the page is still. It stops streaming when
-no viewer has polled for 5 seconds. Implementation and tests:
-`src/webskrap/browser/live_view.py`, `tests/browser/test_live_view.py`.
+session. The viewer follows the current tab.
 
 ## Vision and coordinate input
 
@@ -160,32 +158,15 @@ webskrap browser view viewport.png -s visual --format json
 webskrap browser close -s visual
 ```
 
-`view` writes a viewport PNG and returns `path` (absolute), `url`, `title`,
-`width`, `height`, `scroll_x`, `scroll_y`, `mime_type`, and `coordinate_system`
-(`viewport-css-pixels`). Omitting the path generates a unique PNG in the current
-directory. JSON contains metadata, not base64 image data: the agent must open
-the file with an image-viewing tool.
-
-One image pixel equals one CSS pixel, even on high-DPI pages. `(0, 0)` is the
-viewport's top-left. Map resized previews back to the original dimensions;
-do not add document scroll offsets. `screenshot --full-page` remains available
-for export, but its coordinates cannot be used directly with `mouse`.
-
-`mouse` accepts `click`, `dblclick`, `move`, `scroll`, or `drag`, with required
-`x y`. `--button` is `left` (default), `middle`, or `right` for click/double-click/
-drag. Drag requires both `--end-x` and `--end-y`. Scroll uses `--delta-x` and
-`--delta-y` over the element under `x y`; positive vertical deltas scroll down,
-including in nested scroll areas. Non-finite, out-of-viewport, and unused
-arguments fail with `usage`. Coordinate input uses direct browser events;
-selector-based `click` and `type` retain their human timing and covered-target
-checks.
+`view` writes a viewport PNG and returns its absolute `path`, `width` and
+`height`; open the file with an image-viewing tool. `mouse` takes `click`,
+`dblclick`, `move`, `scroll` or `drag` at `x y` (see `--help`); it sends direct
+events, unlike the human-timed selector `click` and `type`.
 
 `insert-text` inserts literal Unicode into the focused control with an input
 event. It does not interpret `Enter` as a key or emit per-character keydown/
 keyup events. Focus with a click or Tab; use `press` for shortcuts and keys,
 or selector-based `type` for controls that require individual keystrokes.
 
-Take a fresh view after navigation, scrolling, or layout changes. Wheel input
-may return before scrolling finishes; wait for the expected page condition.
-Prefer refs/selectors for known controls, and run dependent session actions
-sequentially. This shows the page viewport, not browser chrome or OS dialogs.
+Wheel input may return before scrolling finishes; wait for the expected page
+condition.

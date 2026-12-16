@@ -26,33 +26,16 @@ async def main() -> None:
 asyncio.run(main())
 ```
 
-WebSkrap 3 drives Chromium through its own CDP client. There is no driver to
-choose. Pick the browser with `channel` (`chrome`, `msedge`, `chromium`):
-
-```python
-from pathlib import Path
-
-from webskrap import SessionConfig
-
-config = SessionConfig(
-    channel="chrome",
-    headless=True,
-    user_data_dir=Path(".webskrap/headless-profile"),
-)
-```
-
-`channel=None` or `"chromium"` uses the Chrome for Testing build from
-`webskrap install`.
+Pick the browser with `SessionConfig(channel=...)`: `chrome`, `msedge`, or
+`chromium`/`None` for the Chrome for Testing build from `webskrap install`.
 
 ## Load only what the task needs
 The default resource policy is `auto`. Text-only fetches skip images, fonts
 and media. HTML fetches, screenshots and interactive pages load all resources.
 Set `resource_policy="all"`, `"lite"`, or `"documents"` to override this choice.
 Use `documents` only when removing CSS preserves the required result.
-Fetches use `domcontentloaded`; set `ready_selector` for deferred content.
-Use `networkidle`, screenshots and full snapshots only when the task needs them.
-CLI and MCP reject cookies by default. Disable this only for known pages where
-it is unnecessary. In Python, enable rejection with `SessionConfig(decline_cookies=True)`.
+Fetches wait for `domcontentloaded`. Use `networkidle`, screenshots and full
+snapshots only when the task needs them.
 
 ## Python batches
 
@@ -73,8 +56,8 @@ errors remain results with `ok=False`. `screenshot=True` uses a separate generat
 PNG filename for each page.
 
 For large inputs, per-page options, or state across batches, create a session
-with `session = await client.session("crawl")`. Call `await session.fetch(url)`
-for each URL. Close it with `await client.close_session("crawl")`, or let the
+with `session = await client.session("batch")`. Call `await session.fetch(url)`
+for each URL. Close it with `await client.close_session("batch")`, or let the
 client context close it. Session names belong to one client. Use separate
 sessions for unrelated callers.
 
@@ -136,8 +119,8 @@ checkbox on a 403, 429 or 503 page. For a checkbox inside a form,
 
 Link collection is opt-in with `include_links=True` and capped by `max_links`.
 Links resolve against the final URL. Duplicate and `javascript:` targets are
-dropped. `links_total` is the count before the cap. A session with
-`java_script_enabled=False` cannot collect links.
+dropped. `links_total` is the count before the cap. Links are collected with
+JavaScript off too.
 
 ## Select elements
 
@@ -171,7 +154,39 @@ for hit in result.hits:
 
 `SearchResult.hits` is capped by `max_results`; `hits_total` counts the page.
 Destinations are unwrapped from the engine's click redirects and deduplicated.
-A bot challenge raises `WebSkrapError` with code `blocked`; nothing is retried.
+Some Google hits keep `google.com/goto` URLs after the 8-second resolution
+budget. A bot challenge raises `WebSkrapError` with code `blocked`; nothing is
+retried.
+
+## Markdown, map and crawl
+
+`result.markdown(main_content=True)` converts fetched HTML against the final
+URL; it raises `ValueError` on a `text_only` result. `html_to_markdown(html,
+base_url=...)` does the same for any HTML string. `main_content=False` keeps the whole body.
+
+`client.map(url)` or `session.map(url)` returns a `MapResult`. It reads
+robots.txt, the in-scope sitemaps it names, then the start page's links, and
+guesses `/sitemap.xml` and `/sitemap_index.xml` only when robots.txt names
+none. Only the start page is loaded, so listed URLs can be disallowed.
+`stop_reason` is `None` or names the cap or failure, such as `limit`,
+`deadline` or `robots_unreachable`.
+
+`client.crawl(url)` returns a `CrawlResult`, capped by `max_total_chars`. To
+stream a large crawl:
+
+```python
+async with session.crawl(url) as crawl:
+    async for page in crawl:
+        print(page.error or page.content)
+print(crawl.stop_reason)
+```
+
+Crawls are breadth-first, one page at a time, and obey robots.txt and its
+Crawl-delay (at most 30 s) before each fetch. Each redirect is checked before
+it is sent; a refused hop yields a `CrawlPage` whose `error.code` is
+`off_scope`, `robots` or `private_network`. An unreachable start robots.txt
+yields one `robots_unreachable` error. Five `blocked` pages in a row stop the
+crawl. `output` is `markdown` (default), `text` or `html`.
 
 ## Detection-sensitive pages
 

@@ -49,6 +49,9 @@ Do not copy these catalogs into the skill.
 | MCP tools, resources, or annotations | `src/webskrap/interfaces/mcp_server.py` | `tests/interfaces/test_mcp.py`, `src/webskrap/interfaces/guide.md` |
 | Profiles or stealth defaults | `src/webskrap/config/profiles.py`, `src/webskrap/config/models.py`, `src/webskrap/scraping/client.py` | `tests/config/test_profiles.py`, opt-in bot-detection tests when needed |
 | Cookie rejection | `src/webskrap/browser/consent.py` | `tests/browser/test_consent.py`; `tests/live/test_consent_live.py` only for selector rot |
+| Markdown output | `src/webskrap/scraping/markdown.py`, `FetchResult.markdown()` in `src/webskrap/scraping/results.py` | `tests/scraping/test_markdown.py` |
+| Map and crawl | `src/webskrap/scraping/discovery.py`, `crawl.py`; shared `site_policy.py`, `site_fetch.py`, `site_urls.py`, `robots.py`, `sitemap.py` | `tests/scraping/test_{discovery,crawl,robots,sitemap,site_urls}.py`, `tests/browser/test_{map,crawl_browser}.py`, `tests/interfaces/test_mcp_site.py` |
+| MCP private-network guard and download deny | `src/webskrap/driver/private_net.py`, `src/webskrap/driver/popups.py`, `src/webskrap/security/urls.py`, `src/webskrap/scraping/fetch_runtime.py` | `tests/driver/test_private_net.py`, `tests/browser/test_private_net_guard.py`, `tests/security/test_urls.py` |
 | Documentation and examples | `README.md`, `src/webskrap/interfaces/guide.md` | `tests/test_docs.py`, current CLI help, public Python exports |
 
 Engine markup lives only in `src/webskrap/scraping/search.py`. When an engine
@@ -59,6 +62,7 @@ changes its page, refresh that engine's fixture and fix that one extractor.
 | Need | Python | CLI | MCP |
 | --- | --- | --- | --- |
 | Fetch one known URL | `client.fetch()` | `webskrap fetch` | `stealth_fetch` |
+| Read a page as Markdown | `result.markdown()` | `webskrap fetch --markdown` | `markdown=true` |
 | Find URLs for a query | `client.search()` | `webskrap search` | `search` |
 | List a site's URLs | `client.map()` | `webskrap map` | `map` |
 | Read several pages of one site | `client.crawl()` or `session.crawl()` | `webskrap crawl` | `crawl` |
@@ -78,12 +82,9 @@ Closing a browser session deletes its profile. Open with `--keep-data` (MCP
 
 Read only the reference needed for the task:
 
-- [Python API](references/python-api.md): sessions, pages, profile modes, consent, links,
-  and fingerprint controls.
-- [CLI](references/cli.md): one-shot fetches, persistent browser commands,
-  vision and live view, and Linux ARM64 behavior.
-- [MCP](references/mcp.md): tool selection, confined paths, annotations,
-  vision and live view, and keeping tool results small.
+- [Python API](references/python-api.md)
+- [CLI](references/cli.md)
+- [MCP](references/mcp.md)
 
 ## Visual browser interaction
 
@@ -95,8 +96,9 @@ image-viewing tool before choosing coordinates. A path alone gives no vision.
 One image pixel is one CSS pixel, at any `device_scale_factor`. `(0, 0)` is the
 viewport's top-left. Map a resized preview back to `width` and `height`, and do
 not add `scroll_x` or `scroll_y`. Full-page screenshots do not map to the mouse.
-Prefer refs/selectors for known controls, and take a fresh view after
-scrolling, navigation, or layout changes.
+Prefer refs/selectors for known controls, take a fresh view after
+scrolling, navigation, or layout changes, and run dependent actions
+sequentially within each session.
 
 To let a person watch or drive a session, use `browser_watch` (MCP) or
 `webskrap browser watch` (CLI). It is not a model input. Hand over the full
