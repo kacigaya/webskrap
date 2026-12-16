@@ -437,6 +437,7 @@ async def test_fetch_stops_at_the_image_challenge_after_one_click(
 ) -> None:
     monkeypatch.setattr(challenges, "INTERSTITIAL_TIMEOUT_S", 5.0)
     monkeypatch.setattr(recaptcha, "WANDER_S", (0.0, 0.1))
+    monkeypatch.setattr(recaptcha, "CLICK_INTERVAL_S", 1.0)
     url = f"http://127.0.0.1:{widget_server.server_port}/challenge"
     started = time.monotonic()
     async with WebSkrapClient(default_config=_config(sandbox_supported)) as client:

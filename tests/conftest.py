@@ -6,16 +6,19 @@ import shutil
 import ssl
 import sys
 import tempfile
+from collections.abc import AsyncIterator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
 import pytest
+import pytest_asyncio
 
 from webskrap.browser import browser_session, channels
 from webskrap.browser.executable import find_executable
 from webskrap.display import available
 from webskrap.driver.cdp import CDPPage
+from webskrap.driver.launch import CDPBrowser, launch
 from webskrap.errors import WebSkrapError
 
 
@@ -49,6 +52,23 @@ def _sandbox_launches() -> bool:
         shutil.rmtree(directory, ignore_errors=True)
 
 
+@pytest.hookimpl(trylast=True)
+def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:
+    shard = os.environ.get("WEBSKRAP_TEST_SHARD")
+    if not shard or config.getoption("lf", False):
+        return
+    try:
+        index, total = (int(part) for part in shard.split("/"))
+    except ValueError:
+        index = total = 0
+    if not 1 <= index <= total:
+        raise pytest.UsageError(f"WEBSKRAP_TEST_SHARD must be INDEX/TOTAL, got {shard!r}")
+    config.hook.pytest_deselected(
+        items=[item for position, item in enumerate(items) if position % total != index - 1]
+    )
+    items[:] = items[index - 1 :: total]
+
+
 @pytest.fixture(scope="session")
 def sandbox_supported() -> bool:
     """Probe Chromium sandbox support once per test session."""
@@ -76,6 +96,31 @@ def _forget_resolved_channels() -> None:
     # skip another test's first launch attempt.
     channels._resolved_channels.clear()
     channels._resolution_locks.clear()
+
+
+@pytest_asyncio.fixture(scope="module", loop_scope="module")
+async def module_chromium(sandbox_supported: bool) -> AsyncIterator[CDPBrowser]:
+    browser = await launch(
+        find_executable("chromium"), args=[] if sandbox_supported else ["--no-sandbox"]
+    )
+    try:
+        yield browser
+    finally:
+        await browser.close()
+
+
+@pytest_asyncio.fixture(loop_scope="module")
+async def isolated_page(module_chromium: CDPBrowser) -> AsyncIterator[CDPPage]:
+    created = await module_chromium.connection.send("Target.createBrowserContext")
+    context_id = created["browserContextId"]
+    try:
+        page = await module_chromium.new_page(context_id=context_id)
+        await page.enable_events()
+        yield page
+    finally:
+        await module_chromium.connection.send(
+            "Target.disposeBrowserContext", {"browserContextId": context_id}
+        )
 
 
 async def set_page_content(page: CDPPage, html: str, *, block_requests: bool = True) -> None:

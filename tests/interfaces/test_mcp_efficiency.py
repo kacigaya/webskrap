@@ -1,18 +1,17 @@
 from __future__ import annotations
 
-import asyncio
-
 import pytest
 from conftest import set_page_content
 
 from webskrap.browser import actions, browser_session
-from webskrap.browser.executable import find_executable
-from webskrap.driver.launch import launch
+from webskrap.driver.cdp import CDPPage
 from webskrap.driver.text_search import text_window
 from webskrap.errors import WebSkrapError
 from webskrap.interfaces import mcp_browser, mcp_server
 from webskrap.scraping.results import FetchResult
 from webskrap.scraping.session import LINKS_SCRIPT
+
+pytestmark = pytest.mark.asyncio(loop_scope="module")
 
 
 @pytest.fixture(autouse=True)
@@ -22,8 +21,8 @@ def public_dns(monkeypatch: pytest.MonkeyPatch) -> None:
     )
 
 
-def test_mcp_response_defaults_and_text_annotations() -> None:
-    tools = {tool.name: tool for tool in asyncio.run(mcp_server.mcp.list_tools())}
+async def test_mcp_response_defaults_and_text_annotations() -> None:
+    tools = {tool.name: tool for tool in await mcp_server.mcp.list_tools()}
     for name in ("fetch", "stealth_fetch", "browser_snapshot", "browser_text", "browser_eval"):
         assert tools[name].input_schema["properties"]["max_chars"]["default"] == 8000
     assert tools["browser_snapshot"].input_schema["properties"]["depth"]["default"] == 6
@@ -52,16 +51,8 @@ async def test_browser_text_routes_through_session(monkeypatch: pytest.MonkeyPat
 
 
 @pytest.fixture
-async def page(sandbox_supported: bool):
-    browser = await launch(
-        find_executable("chromium"), args=[] if sandbox_supported else ["--no-sandbox"]
-    )
-    try:
-        page = await browser.new_page()
-        await page.enable_events()
-        yield page
-    finally:
-        await browser.close()
+def page(isolated_page: CDPPage) -> CDPPage:
+    return isolated_page
 
 
 async def _body_text(page) -> str:
