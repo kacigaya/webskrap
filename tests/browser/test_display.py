@@ -125,7 +125,7 @@ def test_xvfb_display_needs_no_window_placement() -> None:
     assert virtual.env["DISPLAY"] == ":5"
 
 
-async def test_cancelled_start_stops_the_display(
+async def test_cancelled_start_stops_the_display_and_keeps_the_cancellation(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     started = threading.Event()
@@ -136,11 +136,15 @@ async def test_cancelled_start_stops_the_display(
         started.set()
         release.wait()
 
-        class _Display:
+        class _Display(display.VirtualDisplay):
+            def __init__(self) -> None:
+                pass
+
             async def stop(self) -> None:
                 stopped.append(True)
+                raise WebSkrapError("restore failed", code=ErrorCode.BROWSER_LAUNCH)
 
-        return _Display()  # type: ignore[return-value]
+        return _Display()
 
     monkeypatch.setattr(display.VirtualDisplay, "_start", staticmethod(start_blocking))
     task = asyncio.create_task(display.VirtualDisplay.start(800, 600))
@@ -148,10 +152,11 @@ async def test_cancelled_start_stops_the_display(
     task.cancel()
     release.set()
 
-    with pytest.raises(asyncio.CancelledError):
+    with pytest.raises(asyncio.CancelledError) as excinfo:
         await task
 
     assert stopped == [True]
+    assert excinfo.value.__notes__ == ["restore failed"]
 
 
 def _xdpyinfo(executable: str, env: dict[str, str]) -> subprocess.CompletedProcess[str]:
@@ -218,3 +223,30 @@ async def test_macos_reuses_a_stopped_display_until_it_idles(monkeypatch, tmp_pa
     display.release_idle()
     assert again.directory in stopped
     assert len(started) == 4
+
+
+async def test_release_idle_releases_every_display_before_raising(monkeypatch, tmp_path) -> None:
+    stopped: list[Path] = []
+
+    class Helper:
+        def poll(self) -> None:
+            return None
+
+    def start(width: int, _height: int, *, detached: bool):
+        return Helper(), tmp_path / str(width), (0, 0)
+
+    def stop(_process: object, directory: Path) -> None:
+        stopped.append(directory)
+        if len(stopped) == 1:
+            raise WebSkrapError("restore failed", code=ErrorCode.BROWSER_LAUNCH)
+
+    monkeypatch.setattr(sys, "platform", "darwin")
+    monkeypatch.setattr(display._helper, "start", start)
+    monkeypatch.setattr(display._helper, "stop", stop)
+    for width in (800, 1024):
+        await (await display.VirtualDisplay.start(width, 600)).stop()
+
+    with pytest.raises(WebSkrapError, match="restore failed"):
+        display.release_idle()
+
+    assert sorted(stopped) == [tmp_path / "1024", tmp_path / "800"]

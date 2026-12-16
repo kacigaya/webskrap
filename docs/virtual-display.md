@@ -109,6 +109,16 @@ lease if the helper is terminated before cleanup. Recovery refuses a journal
 whose display identity has changed. Keep driver configuration and desktop layout
 stable while sessions run. Locks do not coordinate different Windows users.
 
+If a monitor cannot be restored, closing the session or display raises a
+`browser_launch` error, and the next lease retries the restore from the journal.
+
+Windows Settings > Display shows every pool monitor while the driver is enabled.
+A pool monitor that was detached before a lease is detached again afterward and
+appears as a grey tile. This is the restored state, not a leaked display. To show fewer tiles, set `<count>` to the
+largest number of concurrent sessions. To show none between runs, disable the
+driver in Device Manager and enable it again before the next run. Both changes
+need administrator rights, so WebSkrap does not make them.
+
 Windows displays share the desktop. This does not provide an isolated desktop
 or an invisible window. Mixed DPI layouts, RDP reconnects, monitor renumbering,
 Session 0 services and GPU driver changes require separate physical tests.

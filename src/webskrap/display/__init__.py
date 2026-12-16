@@ -28,6 +28,7 @@ for the next session of the same size before it is released.
 from __future__ import annotations
 
 import asyncio
+import logging
 import shutil
 import subprocess  # nosec B404  # noqa: S404 - only types and a terminate call
 import sys
@@ -42,6 +43,8 @@ from webskrap.display._xvfb import (
     write_cookie_file,
 )
 from webskrap.errors import ErrorCode, WebSkrapError
+
+logger = logging.getLogger("webskrap.display")
 
 #: Seconds a stopped temporary macOS display waits for reuse.
 IDLE_TIMEOUT_S = 15.0
@@ -121,13 +124,13 @@ class VirtualDisplay:
         startup = asyncio.create_task(asyncio.to_thread(cls._start, width, height, detached))
         try:
             return await asyncio.shield(startup)
-        except asyncio.CancelledError:
+        except asyncio.CancelledError as cancelled:
             try:
                 virtual_display = await startup
             except Exception:
                 virtual_display = None
             else:
-                await asyncio.shield(virtual_display.stop())
+                await asyncio.shield(virtual_display.stop_after(cancelled))
             raise
 
     @classmethod
@@ -157,6 +160,13 @@ class VirtualDisplay:
         """Release the display and delete its directory. Idempotent."""
         await asyncio.to_thread(self._stop)
 
+    async def stop_after(self, error: BaseException) -> None:
+        """Stop while ``error`` propagates; a cleanup failure becomes a note on ``error``."""
+        try:
+            await self.stop()
+        except Exception as cleanup:
+            error.add_note(str(cleanup))
+
     def _stop(self) -> None:
         if self._reuse_size is not None and self._process.poll() is None:
             with _idle_lock:
@@ -176,7 +186,10 @@ class VirtualDisplay:
             if entry is None:
                 return
             idle.remove(entry)
-        self._release()
+        try:
+            self._release()
+        except Exception:
+            logger.warning("idle virtual display cleanup failed", exc_info=True)
 
     def _release(self) -> None:
         if self.display.startswith(":"):
@@ -201,9 +214,15 @@ def release_idle() -> None:
     with _idle_lock:
         entries = [entry for idle in _idle.values() for entry in idle]
         _idle.clear()
+    failure: Exception | None = None
     for display, timer in entries:
         timer.cancel()
-        display._release()  # noqa: SLF001 - same module
+        try:
+            display._release()  # noqa: SLF001 - same module
+        except Exception as exc:
+            failure = failure or exc
+    if failure is not None:
+        raise failure
 
 
 def place_window(args: list[str], origin: tuple[int, int], width: int, height: int) -> list[str]:

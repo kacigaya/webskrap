@@ -259,3 +259,22 @@ def test_recovery_rejects_changed_monitor_identity(win32):
     with pytest.raises(WebSkrapError, match="monitor identity changed"), _windows.hold(1280, 720):
         pytest.fail("unrelated monitor settings were changed")
     assert changes == []
+
+
+def test_failed_restore_keeps_the_journal_for_the_next_lease(win32, monkeypatch):
+    _, _, claims, _ = win32
+    real_change = _windows._change
+
+    def fail_restore(name, value):
+        if value.dmPelsWidth == 1920:
+            raise WebSkrapError("DISP_CHANGE code -1", code=ErrorCode.BROWSER_LAUNCH)
+        real_change(name, value)
+
+    monkeypatch.setattr(_windows, "_change", fail_restore)
+    with (
+        pytest.raises(WebSkrapError, match="code -1; the next virtual display lease retries"),
+        _windows.hold(1280, 720),
+    ):
+        pass
+    assert _windows._state_path("one", ".json").exists()
+    assert claims[-1] == ("one", "exit")

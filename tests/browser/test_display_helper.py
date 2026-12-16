@@ -19,6 +19,7 @@ posix_only = pytest.mark.skipif(sys.platform == "win32", reason="signals a POSIX
 
 _FAKE_HELPER = """
 import sys
+import time
 from contextlib import contextmanager
 from pathlib import Path
 from unittest.mock import Mock
@@ -30,7 +31,11 @@ def hold(width, height):
     try:
         yield 100, 200
     finally:
+        if Path(sys.argv[1], "slow-release").exists():
+            time.sleep(30)
         Path(sys.argv[1], "released").write_text("yes")
+        if Path(sys.argv[1], "fail-release").exists():
+            raise RuntimeError("restore failed")
 
 sys.exit(_helper.run(Path(sys.argv[1]), 640, 480, detached=sys.argv[2] == "1", backend=hold))
 """
@@ -134,6 +139,69 @@ def test_stop_detached_releases_a_detached_helper(tmp_path: Path) -> None:
         process.kill()
 
 
+@pytest.mark.parametrize("detached", [False, True])
+def test_stop_reports_a_failed_release(tmp_path: Path, detached: bool) -> None:
+    directory = _directory(tmp_path)
+    (directory / "fail-release").touch()
+    process = _spawn(directory, detached=detached)
+    try:
+        _wait_ready(directory)
+
+        with pytest.raises(WebSkrapError, match="cleanup failed: restore failed") as excinfo:
+            if detached:
+                _helper.stop_detached(process.pid, directory)
+            else:
+                _helper.stop(process, directory)
+
+        assert excinfo.value.code is ErrorCode.BROWSER_LAUNCH
+        assert process.wait(5) == 1
+        assert not directory.exists()
+    finally:
+        process.kill()
+
+
+def test_stop_reports_a_helper_killed_during_release(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setattr(_helper, "STOP_TIMEOUT_S", 0.3)
+    directory = _directory(tmp_path)
+    (directory / "slow-release").touch()
+    process = _spawn(directory, detached=False)
+    try:
+        _wait_ready(directory)
+
+        with pytest.raises(WebSkrapError, match="killed before it released the display"):
+            _helper.stop(process, directory)
+
+        assert not directory.exists()
+    finally:
+        process.kill()
+
+
+def test_run_reports_a_failed_release_before_unlocking(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    directory = _directory(tmp_path)
+    (directory / _helper.RUN_FILE).unlink()
+    locked: list[bool] = []
+    real_write = _helper._write_error
+
+    def write_error(path: Path, exc: Exception) -> None:
+        locked.append(_helper._lock_held(directory / _helper.LOCK_FILE))
+        real_write(path, exc)
+
+    @contextmanager
+    def hold(_width: int, _height: int) -> Iterator[tuple[int, int]]:
+        yield 0, 0
+        raise WebSkrapError("restore failed", code=ErrorCode.BROWSER_LAUNCH)
+
+    monkeypatch.setattr(_helper, "_write_error", write_error)
+
+    assert _helper.run(directory, 800, 600, detached=True, backend=hold) == 1
+    assert locked == [True]
+    assert (directory / _helper.ERROR_FILE).read_text() == "restore failed"
+
+
 def test_owner_exit_releases_an_attached_helper(tmp_path: Path) -> None:
     directory = _directory(tmp_path)
     process = _spawn(directory, detached=False)
@@ -179,7 +247,8 @@ def test_stop_detached_signals_a_stuck_helper_only_while_it_holds_the_lock(
         assert stuck.stdout.readline().strip() == b"locked"
 
         started = time.monotonic()
-        _helper.stop_detached(stuck.pid, directory)
+        with pytest.raises(WebSkrapError, match="killed before it released the display"):
+            _helper.stop_detached(stuck.pid, directory)
         stuck.wait(5)
 
         assert time.monotonic() - started < 10

@@ -298,7 +298,11 @@ def hold(width: int, height: int) -> Iterator[tuple[int, int]]:
                 yield current.x, current.y
             finally:
                 with _claim("_desktop_layout", wait=True):
-                    _change(monitor.name, restore)
+                    try:
+                        _change(monitor.name, restore)
+                    except WebSkrapError as exc:
+                        msg = f"{exc}; the next virtual display lease retries from {journal}"
+                        raise _error(msg) from exc
                     journal.unlink()
             return
     raise _error(

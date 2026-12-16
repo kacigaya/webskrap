@@ -617,13 +617,13 @@ class WebSkrapClient:
             await cdp_setup.prepare_browser(browser, config, profile, guard)
             if state is not None:
                 await cdp_setup.apply_storage_state(browser, state)
-        except BaseException:
+        except BaseException as exc:
             with CancelScope(shield=True):
                 if browser is not None:
                     with suppress(Exception):
                         await browser.close()
                 if display is not None:
-                    await display.stop()
+                    await display.stop_after(exc)
             raise
         return WebSkrapSession(
             name=name,
