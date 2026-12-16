@@ -112,7 +112,8 @@ def stop(process: subprocess.Popen[bytes], directory: Path) -> None:
 
     Raises:
         WebSkrapError: ``browser_launch`` if the helper could not restore the
-            display or was killed first. The directory is deleted first.
+            display, or was killed first on Windows, where that leaves the
+            monitor changed. The directory is deleted first.
     """
     _remove_directory_or_raise(directory, killed=_end(process, directory))
 
@@ -144,7 +145,7 @@ def stop_detached(pid: int, directory: Path) -> None:
 
     Raises:
         WebSkrapError: ``browser_launch`` if the helper does not stop, could
-            not restore the display, or was killed first.
+            not restore the display, or was killed first on Windows.
     """
     (directory / RUN_FILE).unlink(missing_ok=True)
     lock = directory / LOCK_FILE
@@ -170,7 +171,7 @@ def _remove_directory_or_raise(directory: Path, *, killed: bool) -> None:
     except OSError:
         reason = ""
     _remove_directory(directory)
-    if killed and not reason:
+    if killed and not reason and sys.platform == "win32":
         reason = "the helper was killed before it released the display"
     if reason:
         msg = f"virtual display cleanup failed: {reason[:500]}"

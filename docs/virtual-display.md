@@ -109,8 +109,11 @@ lease if the helper is terminated before cleanup. Recovery refuses a journal
 whose display identity has changed. Keep driver configuration and desktop layout
 stable while sessions run. Locks do not coordinate different Windows users.
 
-If a monitor cannot be restored, closing the session or display raises a
-`browser_launch` error, and the next lease retries the restore from the journal.
+After each change, WebSkrap reads the monitor back for up to two seconds. It
+checks identity, attachment and size, and on restore also position. If a monitor
+cannot be restored, closing the session or display raises a `browser_launch`
+error, and the next lease retries the restore from the journal. If the helper is
+killed before it restores the monitor, closing also raises that error.
 
 Windows Settings > Display shows every pool monitor while the driver is enabled.
 A pool monitor that was detached before a lease is detached again afterward and

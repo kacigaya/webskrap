@@ -160,8 +160,9 @@ def test_stop_reports_a_failed_release(tmp_path: Path, detached: bool) -> None:
         process.kill()
 
 
-def test_stop_reports_a_helper_killed_during_release(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+@pytest.mark.parametrize("platform", ["win32", "darwin"])
+def test_stop_reports_a_helper_killed_during_release_on_windows_only(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, platform: str
 ) -> None:
     monkeypatch.setattr(_helper, "STOP_TIMEOUT_S", 0.3)
     directory = _directory(tmp_path)
@@ -169,8 +170,12 @@ def test_stop_reports_a_helper_killed_during_release(
     process = _spawn(directory, detached=False)
     try:
         _wait_ready(directory)
+        monkeypatch.setattr(sys, "platform", platform)
 
-        with pytest.raises(WebSkrapError, match="killed before it released the display"):
+        if platform == "win32":
+            with pytest.raises(WebSkrapError, match="killed before it released the display"):
+                _helper.stop(process, directory)
+        else:
             _helper.stop(process, directory)
 
         assert not directory.exists()
@@ -247,8 +252,7 @@ def test_stop_detached_signals_a_stuck_helper_only_while_it_holds_the_lock(
         assert stuck.stdout.readline().strip() == b"locked"
 
         started = time.monotonic()
-        with pytest.raises(WebSkrapError, match="killed before it released the display"):
-            _helper.stop_detached(stuck.pid, directory)
+        _helper.stop_detached(stuck.pid, directory)
         stuck.wait(5)
 
         assert time.monotonic() - started < 10

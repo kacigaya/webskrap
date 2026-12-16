@@ -59,8 +59,9 @@ def win32(monkeypatch, tmp_path):
     monkeypatch.setattr(
         _windows,
         "_monitors",
-        lambda: [_windows._Monitor("one", True), _windows._Monitor("two", True)],
+        lambda: [_windows._Monitor(name, current[name].dmPelsWidth > 0) for name in current],
     )
+    monkeypatch.setattr(_windows, "VERIFY_TIMEOUT_S", 0)
     monkeypatch.setattr(_windows, "_claim", claim)
     monkeypatch.setattr(_windows, "_mode", lambda name, index=-1: current[name])
     monkeypatch.setattr(_windows, "_modes", lambda name: [mode(1280, 720), mode()])
@@ -120,7 +121,7 @@ def test_no_monitor(monkeypatch):
 
 def test_attach_and_detach(win32, monkeypatch):
     current, changes, _, _ = win32
-    monkeypatch.setattr(_windows, "_monitors", lambda: [_windows._Monitor("one", False)])
+    current["one"] = mode(0, 0)
     monkeypatch.setattr(_windows, "_right_edge", lambda: 5760)
     with _windows.hold(1280, 720) as position:
         assert position == (5760, 0)
@@ -131,7 +132,7 @@ def test_attach_and_detach(win32, monkeypatch):
 def test_readback_failure_restores(win32, monkeypatch):
     _, changes, _, _ = win32
     monkeypatch.setattr(_windows, "_change", lambda name, value: changes.append(value.dmPelsWidth))
-    with pytest.raises(WebSkrapError, match="did not apply"), _windows.hold(1280, 720):
+    with pytest.raises(WebSkrapError, match="not at 1280x720"), _windows.hold(1280, 720):
         pytest.fail("incorrect mode was accepted")
     assert changes == [1280, 1920]
 
@@ -230,7 +231,7 @@ def test_failed_mode_change_restores(win32, monkeypatch):
 def test_detached_monitor_uses_registry_mode(win32, monkeypatch):
     current, changes, _, _ = win32
     saved = current["one"]
-    monkeypatch.setattr(_windows, "_monitors", lambda: [_windows._Monitor("one", False)])
+    current["one"] = mode(0, 0)
     monkeypatch.setattr(_windows, "_right_edge", lambda: 1920)
     monkeypatch.setattr(
         _windows,
@@ -278,3 +279,76 @@ def test_failed_restore_keeps_the_journal_for_the_next_lease(win32, monkeypatch)
         pass
     assert _windows._state_path("one", ".json").exists()
     assert claims[-1] == ("one", "exit")
+
+
+@pytest.mark.parametrize(
+    ("detached", "restored", "problem"),
+    [
+        (False, None, "not at 1920x1080"),
+        (False, mode(x=0), "not at position 1920,0"),
+        (True, None, "still attached"),
+    ],
+)
+def test_restore_that_reports_success_but_differs_keeps_the_journal(
+    win32, monkeypatch, detached, restored, problem
+):
+    current, _, _, _ = win32
+    if detached:
+        current["one"] = mode(0, 0)
+        monkeypatch.setattr(_windows, "_right_edge", lambda: 1920)
+    else:
+        current["one"] = mode(x=1920)
+    real_change = _windows._change
+
+    def silent_restore(name, value):
+        if value.dmPelsWidth != 1280:
+            if restored is not None:
+                current[name] = restored
+            return
+        real_change(name, value)
+
+    monkeypatch.setattr(_windows, "_change", silent_restore)
+    with (
+        pytest.raises(WebSkrapError, match=f"{problem}; the next virtual display lease retries"),
+        _windows.hold(1280, 720),
+    ):
+        pass
+    assert _windows._state_path("one", ".json").exists()
+
+
+def test_restore_waits_for_a_delayed_display_update(win32, monkeypatch):
+    current, _, _, _ = win32
+    pending = []
+    real_change = _windows._change
+
+    def delayed_restore(name, value):
+        if value.dmPelsWidth == 1280:
+            real_change(name, value)
+        else:
+            pending.append((name, _windows._Mode.from_buffer_copy(value)))
+
+    def apply_pending(_seconds):
+        for name, value in pending:
+            current[name] = value
+        pending.clear()
+
+    monkeypatch.setattr(_windows, "_change", delayed_restore)
+    monkeypatch.setattr(_windows.time, "sleep", apply_pending)
+    monkeypatch.setattr(_windows, "VERIFY_TIMEOUT_S", 5)
+    with _windows.hold(1280, 720):
+        pass
+    assert current["one"].dmPelsWidth == 1920
+    assert not _windows._state_path("one", ".json").exists()
+
+
+def test_recovery_verifies_the_restored_mode(win32, monkeypatch):
+    current, _, _, _ = win32
+    journal = _windows._save_restore(_windows._Monitor("one", True), mode())
+    current["one"] = mode(1280, 720)
+    monkeypatch.setattr(_windows, "_change", lambda name, value: None)
+    with (
+        pytest.raises(WebSkrapError, match="not at 1920x1080; the next virtual display lease"),
+        _windows.hold(1280, 720),
+    ):
+        pytest.fail("an unrecovered monitor was leased")
+    assert journal.exists()
