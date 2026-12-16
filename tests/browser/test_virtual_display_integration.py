@@ -13,6 +13,7 @@ import ctypes
 import json
 import os
 import shutil
+import signal
 import sys
 import threading
 import time
@@ -282,7 +283,7 @@ def test_macos_removes_the_display_of_a_killed_helper(backend: None) -> None:
         added = set(runtime.displays()) - before
         assert len(added) == 1
         process.kill()
-        process.wait(10)
+        assert process.wait(10) == -signal.SIGKILL
         deadline = time.monotonic() + 10
         while added & set(runtime.displays()):
             assert time.monotonic() < deadline, "macOS kept the killed helper's display"

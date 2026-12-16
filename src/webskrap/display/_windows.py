@@ -68,6 +68,7 @@ class _Mode(ctypes.Structure):
 
 
 VERIFY_TIMEOUT_S = 2.0
+DM_POSITION = 0x20
 
 
 @dataclass(frozen=True)
@@ -160,14 +161,13 @@ def _change(name: str, mode: _Mode) -> None:
 
 
 def _right_edge() -> int:
-    return max(
-        (
-            mode.x + mode.dmPelsWidth
-            for device in _devices()
-            if device.StateFlags & 1 and (mode := _mode(device.DeviceName)) is not None
-        ),
-        default=0,
-    )
+    edge = 0
+    for device in _devices():
+        if device.StateFlags & 1 and (mode := _mode(device.DeviceName)) is not None:
+            if not mode.dmFields & DM_POSITION:
+                raise _error(f"Cannot read the position of {device.DeviceName}")
+            edge = max(edge, mode.x + mode.dmPelsWidth)
+    return edge
 
 
 def _state_path(name: str, suffix: str) -> Path:
@@ -326,17 +326,19 @@ def hold(width: int, height: int) -> Iterator[tuple[int, int]]:
                     )
                 selected.x = previous.x if monitor.attached else _right_edge()
                 selected.y = previous.y if monitor.attached else 0
-                selected.dmFields |= 0x20
+                if monitor.attached and not previous.dmFields & DM_POSITION:
+                    raise _error(f"Cannot read the position of {monitor.name}")
+                selected.dmFields |= DM_POSITION
                 restore = _Mode.from_buffer_copy(previous)
                 if not monitor.attached:
-                    restore.dmFields = 0x20 | 0x80000 | 0x100000
+                    restore.dmFields = DM_POSITION | 0x80000 | 0x100000
                     restore.dmPelsWidth = restore.dmPelsHeight = 0
                 journal = _save_restore(monitor, restore)
                 try:
                     _change(monitor.name, selected)
                     _verify(monitor, selected)
                     current = _mode(monitor.name)
-                    if current is None or not current.dmFields & 0x20:
+                    if current is None or not current.dmFields & DM_POSITION:
                         raise _error(f"Cannot read the position of {monitor.name}")
                 except BaseException as exc:
                     try:

@@ -399,3 +399,34 @@ def test_lease_refuses_a_mode_without_a_position(win32, monkeypatch):
     ):
         pytest.fail("a monitor without a position was leased")
     assert not _windows._state_path("one", ".json").exists()
+
+
+def test_lease_refuses_an_attached_monitor_without_a_position(win32):
+    current, changes, _, _ = win32
+    current["one"].dmFields = 0
+    with (
+        pytest.raises(WebSkrapError, match="Cannot read the position of one"),
+        _windows.hold(1280, 720),
+    ):
+        pytest.fail("a monitor without a position was leased")
+    assert changes == []
+    assert not _windows._state_path("one", ".json").exists()
+
+
+def test_right_edge_refuses_a_display_without_a_position(monkeypatch):
+    devices = []
+    for name, fields in (("left", 0x20), ("right", 0)):
+        device = _windows._Device()
+        device.DeviceName = name
+        device.StateFlags = 1
+        devices.append((device, fields))
+    modes = {}
+    for device, fields in devices:
+        modes[device.DeviceName] = mode(x=1920 if device.DeviceName == "right" else 0)
+        modes[device.DeviceName].dmFields = fields
+    monkeypatch.setattr(_windows, "_devices", lambda parent=None: iter(d for d, _ in devices))
+    monkeypatch.setattr(_windows, "_mode", lambda name, index=-1: modes[name])
+    with pytest.raises(WebSkrapError, match="Cannot read the position of right"):
+        _windows._right_edge()
+    modes["right"].dmFields = 0x20
+    assert _windows._right_edge() == 3840
