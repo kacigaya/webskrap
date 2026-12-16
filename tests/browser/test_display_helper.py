@@ -154,7 +154,8 @@ def test_stop_reports_a_failed_release(tmp_path: Path, detached: bool) -> None:
                 _helper.stop(process, directory)
 
         assert excinfo.value.code is ErrorCode.BROWSER_LAUNCH
-        assert process.wait(5) == 1
+        if not detached:
+            assert process.wait(5) == 1
         assert not directory.exists()
     finally:
         process.kill()

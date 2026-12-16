@@ -282,15 +282,10 @@ def test_failed_restore_keeps_the_journal_for_the_next_lease(win32, monkeypatch)
 
 
 @pytest.mark.parametrize(
-    ("detached", "restored", "problem"),
-    [
-        (False, None, "not at 1920x1080"),
-        (False, mode(x=0), "not at position 1920,0"),
-        (True, None, "still attached"),
-    ],
+    ("detached", "problem"), [(False, "not at 1920x1080"), (True, "still attached")]
 )
 def test_restore_that_reports_success_but_differs_keeps_the_journal(
-    win32, monkeypatch, detached, restored, problem
+    win32, monkeypatch, detached, problem
 ):
     current, _, _, _ = win32
     if detached:
@@ -302,8 +297,6 @@ def test_restore_that_reports_success_but_differs_keeps_the_journal(
 
     def silent_restore(name, value):
         if value.dmPelsWidth != 1280:
-            if restored is not None:
-                current[name] = restored
             return
         real_change(name, value)
 

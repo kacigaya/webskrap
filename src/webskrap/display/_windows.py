@@ -198,7 +198,7 @@ def _current(monitor: _Monitor) -> _Monitor | None:
     )
 
 
-def _mismatch(monitor: _Monitor, expected: _Mode, *, position: bool) -> str | None:
+def _mismatch(monitor: _Monitor, expected: _Mode) -> str | None:
     current = _current(monitor)
     if current is None:
         return "the monitor disappeared or changed identity"
@@ -211,14 +211,12 @@ def _mismatch(monitor: _Monitor, expected: _Mode, *, position: bool) -> str | No
     width, height = expected.dmPelsWidth, expected.dmPelsHeight
     if mode is None or (mode.dmPelsWidth, mode.dmPelsHeight) != (width, height):
         return f"it is not at {width}x{height}"
-    if position and (mode.x, mode.y) != (expected.x, expected.y):
-        return f"it is not at position {expected.x},{expected.y}"
     return None
 
 
-def _verify(monitor: _Monitor, expected: _Mode, *, position: bool = True) -> None:
+def _verify(monitor: _Monitor, expected: _Mode) -> None:
     deadline = time.monotonic() + VERIFY_TIMEOUT_S
-    while (problem := _mismatch(monitor, expected, position=position)) is not None:
+    while (problem := _mismatch(monitor, expected)) is not None:
         if time.monotonic() >= deadline:
             raise _error(f"VDD monitor {monitor.name} did not change as requested: {problem}")
         time.sleep(0.05)
@@ -331,7 +329,7 @@ def hold(width: int, height: int) -> Iterator[tuple[int, int]]:
                 journal = _save_restore(monitor, restore)
                 try:
                     _change(monitor.name, selected)
-                    _verify(monitor, selected, position=False)
+                    _verify(monitor, selected)
                     current = _mode(monitor.name)
                     if current is None:
                         raise _error(f"Cannot read the display mode of {monitor.name}")

@@ -110,7 +110,8 @@ whose display identity has changed. Keep driver configuration and desktop layout
 stable while sessions run. Locks do not coordinate different Windows users.
 
 After each change, WebSkrap reads the monitor back for up to two seconds. It
-checks identity, attachment and size, and on restore also position. If a monitor
+checks identity, attachment and size, not position: Windows moves monitors when
+another session attaches or detaches one. If a monitor
 cannot be restored, closing the session or display raises a `browser_launch`
 error, and the next lease retries the restore from the journal. If the helper is
 killed before it restores the monitor, closing also raises that error.
