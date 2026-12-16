@@ -120,12 +120,17 @@ def _monitors() -> list[_Monitor]:
 def _mode(name: str, index: int = -1) -> _Mode | None:
     if sys.platform != "win32":
         return None
-    function = ctypes.WinDLL("user32", use_last_error=True).EnumDisplaySettingsW
-    function.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, ctypes.POINTER(_Mode)]
+    function = ctypes.WinDLL("user32", use_last_error=True).EnumDisplaySettingsExW
+    function.argtypes = [
+        wintypes.LPCWSTR,
+        wintypes.DWORD,
+        ctypes.POINTER(_Mode),
+        wintypes.DWORD,
+    ]
     function.restype = wintypes.BOOL
     mode = _Mode()
     mode.dmSize = ctypes.sizeof(mode)
-    return mode if function(name, index, ctypes.byref(mode)) else None
+    return mode if function(name, index, ctypes.byref(mode), 0) else None
 
 
 def _modes(name: str) -> list[_Mode]:
@@ -331,8 +336,8 @@ def hold(width: int, height: int) -> Iterator[tuple[int, int]]:
                     _change(monitor.name, selected)
                     _verify(monitor, selected)
                     current = _mode(monitor.name)
-                    if current is None:
-                        raise _error(f"Cannot read the display mode of {monitor.name}")
+                    if current is None or not current.dmFields & 0x20:
+                        raise _error(f"Cannot read the position of {monitor.name}")
                 except BaseException as exc:
                     try:
                         _restore(monitor, restore, journal)

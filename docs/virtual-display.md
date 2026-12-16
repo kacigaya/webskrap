@@ -94,7 +94,7 @@ GPU rendering and removal on each supported macOS release before deployment.
 
 WebSkrap leases one monitor from that pool. Python calls
 [`EnumDisplayDevicesW`](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-enumdisplaydevicesw),
-`EnumDisplaySettingsW` and
+[`EnumDisplaySettingsExW`](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-enumdisplaysettingsexw) and
 [`ChangeDisplaySettingsExW`](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-changedisplaysettingsexw)
 to find the driver, set the requested mode and place Chromium on the monitor.
 A byte-range lock prevents two WebSkrap sessions of the same Windows user from

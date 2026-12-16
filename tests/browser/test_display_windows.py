@@ -14,6 +14,7 @@ from webskrap.errors import ErrorCode, WebSkrapError
 def mode(width=1920, height=1080, x=0, y=0):
     result = _windows._Mode()
     result.dmSize = ctypes.sizeof(result)
+    result.dmFields = 0x20
     result.dmPelsWidth, result.dmPelsHeight = width, height
     result.x, result.y = x, y
     return result
@@ -381,3 +382,20 @@ def test_failed_apply_keeps_its_error_when_rollback_cleanup_fails(win32, monkeyp
     ):
         pytest.fail("failed mode change was accepted")
     assert caught.value.__notes__ == ["journal in use"]
+
+
+def test_lease_refuses_a_mode_without_a_position(win32, monkeypatch):
+    current, _, _, _ = win32
+    real_change = _windows._change
+
+    def no_position(name, value):
+        real_change(name, value)
+        current[name].dmFields &= ~0x20
+
+    monkeypatch.setattr(_windows, "_change", no_position)
+    with (
+        pytest.raises(WebSkrapError, match="Cannot read the position of one"),
+        _windows.hold(1280, 720),
+    ):
+        pytest.fail("a monitor without a position was leased")
+    assert not _windows._state_path("one", ".json").exists()
