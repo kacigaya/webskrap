@@ -81,9 +81,9 @@ class Tick:
         return self.clicks
 
     async def step(self) -> None:
-        """Click the checkbox when it is unticked and a click is due; else do nothing."""
+        """Click the checkbox when it is unticked and a click is due; stop at an image challenge."""
         now = time.monotonic()
-        if self.clicks >= MAX_CLICKS or now < self.next_click or now >= self.deadline:
+        if now >= self.deadline:
             return
         widget = await locate(self.page)
         if widget is None:
@@ -91,6 +91,8 @@ class Tick:
         self.seen = True
         if widget.challenged:
             self.deadline = now
+            return
+        if self.clicks >= MAX_CLICKS or now < self.next_click:
             return
         if widget.checked or widget.box is None:
             return
