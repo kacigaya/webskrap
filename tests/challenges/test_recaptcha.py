@@ -197,6 +197,16 @@ async def test_step_gives_up_at_an_image_challenge(gesture) -> None:
     gesture["click"].assert_not_awaited()
 
 
+async def test_step_notices_an_image_challenge_before_the_next_click_is_due(gesture) -> None:
+    tick = Tick(MagicMock(spec=CDPPage))
+    await tick.step()
+    assert tick.attempts == 1 and tick.next_click > time.monotonic()
+    gesture["locate"].return_value = Widget("reCAPTCHA", BOX, False, True)
+    await tick.step()
+    assert tick.attempts == 1
+    assert tick.deadline <= time.monotonic()
+
+
 @pytest.mark.parametrize(
     ("after", "state"),
     [
@@ -445,4 +455,4 @@ async def test_fetch_stops_at_the_image_challenge_after_one_click(
     assert error.value.code is ErrorCode.BLOCKED
     assert "reCAPTCHA" in str(error.value)
     assert len(widget_server.clicks) == 1
-    assert time.monotonic() - started < 30
+    assert time.monotonic() - started < recaptcha.CLICK_INTERVAL_S

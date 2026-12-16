@@ -346,7 +346,7 @@ async def test_fetch_reports_a_slider_that_never_clears(
     captcha_server, sandbox_supported, monkeypatch
 ) -> None:
     monkeypatch.setattr(challenges, "INTERSTITIAL_TIMEOUT_S", 5.0)
-    monkeypatch.setattr(datadome, "TIMEOUT_S", 30.0)
+    monkeypatch.setattr(datadome, "TIMEOUT_S", 20.0)
     monkeypatch.setattr(datadome, "SLIDE_INTERVAL_S", 0.5)
     monkeypatch.setattr(datadome, "WANDER_S", (0.0, 0.1))
     monkeypatch.setattr(datadome, "DRAG_STEPS", 12)

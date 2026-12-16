@@ -9,6 +9,11 @@ history, so they summarize each release rather than list every change.
 
 ## [Unreleased]
 
+### Fixed
+
+- `solve_recaptcha` reports an image challenge as soon as it opens. It used to
+  wait for the next click to come due, up to 15 seconds.
+
 ## [4.4.0] - 2026-12-15
 
 ### Added

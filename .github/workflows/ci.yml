@@ -10,6 +10,10 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   checks:
     runs-on: ubuntu-26.04
@@ -49,13 +53,9 @@ jobs:
       matrix:
         os: [ubuntu-26.04]
         python-version: ["3.11", "3.12", "3.13", "3.14", "3.15"]
-        include:
-          - os: windows-latest
-            python-version: "3.13"
-          - os: macos-latest
-            python-version: "3.13"
-    steps:
-      - uses: actions/checkout@v7
+    steps: &test-steps
+      - &checkout
+        uses: actions/checkout@v7
       - uses: astral-sh/setup-uv@v10.4.2
         with:
           enable-cache: true
@@ -73,6 +73,16 @@ jobs:
           retention-days: 1
           if-no-files-found: error
 
+  test-other-os:
+    name: test (${{ matrix.os }}, ${{ matrix.python-version }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest]
+        python-version: ["3.13"]
+    steps: *test-steps
+
   # Browser tests need a Chrome for Testing download, so they run on one interpreter.
   # Every OS runs them: process control and profile locks differ per platform.
   browser:
@@ -80,37 +90,64 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-26.04, windows-latest, macos-latest]
-    steps:
-      - uses: actions/checkout@v7
-      - uses: astral-sh/setup-uv@v10.4.2
+        os: [ubuntu-26.04]
+        shard: [1, 2, 3]
+    steps: &browser-steps
+      - *checkout
+      - &setup-uv-browser
+        uses: astral-sh/setup-uv@v10.4.2
         with:
           enable-cache: true
           python-version: "3.13"
       # Runner images ship Chrome, so its system libraries are already there.
-      - name: Install Chrome for Testing
+      - &install-chrome
+        name: Install Chrome for Testing
         run: uv run webskrap install
-      - name: Keep Windows browser profiles off the system drive
+      - &windows-temp
+        name: Keep Windows browser profiles off the system drive
         if: runner.os == 'Windows'
         run: |
           "TMP=$env:RUNNER_TEMP" >> $env:GITHUB_ENV
           "TEMP=$env:RUNNER_TEMP" >> $env:GITHUB_ENV
       - name: Test
         env:
-          COVERAGE_FILE: .coverage.browser
+          COVERAGE_FILE: .coverage.browser.${{ matrix.shard }}
+          WEBSKRAP_TEST_SHARD: ${{ matrix.shard }}/3
         run: uv run --extra dev pytest -q -m "browser and not live" ${{ runner.os == 'Linux' && '--cov' || '' }}
+      - if: runner.os == 'Linux'
+        uses: actions/upload-artifact@v7
+        with:
+          name: coverage-browser-${{ matrix.shard }}
+          path: .coverage.browser.*
+          include-hidden-files: true
+          retention-days: 1
+          if-no-files-found: error
+
+  browser-other-os:
+    name: browser (${{ matrix.os }}, ${{ matrix.shard }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest]
+        shard: [1, 2, 3]
+    steps: *browser-steps
+
+  live:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-26.04, windows-latest, macos-latest]
+    steps:
+      - *checkout
+      - *setup-uv-browser
+      - *install-chrome
+      - *windows-temp
       - name: Official Turnstile, reCAPTCHA, and hCaptcha test keys
         env:
           WEBSKRAP_LIVE: "1"
         run: uv run --extra dev pytest -q tests/live/test_turnstile_live.py tests/live/test_recaptcha_live.py
-      - if: runner.os == 'Linux'
-        uses: actions/upload-artifact@v7
-        with:
-          name: coverage-browser
-          path: .coverage.browser
-          include-hidden-files: true
-          retention-days: 1
-          if-no-files-found: error
 
   coverage:
     needs: [test, browser]

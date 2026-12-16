@@ -6,28 +6,20 @@ import pytest
 from conftest import set_page_content
 
 from webskrap.browser import actions
-from webskrap.browser.executable import find_executable
 from webskrap.driver import snapshot as cdp_snapshot
-from webskrap.driver.launch import launch
 from webskrap.errors import ErrorCode, WebSkrapError
 from webskrap.interfaces import mcp_browser, mcp_server
 
-
-@pytest.fixture
-async def page(sandbox_supported):
-    browser = await launch(
-        find_executable("chromium"), args=[] if sandbox_supported else ["--no-sandbox"]
-    )
-    try:
-        page = await browser.new_page()
-        await page.enable_events()
-        yield page
-    finally:
-        await browser.close()
+pytestmark = pytest.mark.asyncio(loop_scope="module")
 
 
 @pytest.fixture
-async def routed_page(page, monkeypatch):
+def page(isolated_page):
+    return isolated_page
+
+
+@pytest.fixture
+def routed_page(page, monkeypatch):
     async def action(session, callback, timeout_ms):
         return await callback(page)
 
