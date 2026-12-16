@@ -9,10 +9,31 @@ history, so they summarize each release rather than list every change.
 
 ## [Unreleased]
 
+## [4.4.1] - 2026-12-16
+
 ### Fixed
 
 - `solve_recaptcha` reports an image challenge as soon as it opens. It used to
   wait for the next click to come due, up to 15 seconds.
+- Windows `virtual_display`: a Virtual Display Driver monitor that cannot be
+  restored now raises `browser_launch` when the session or display closes. It
+  used to fail silently. WebSkrap reads each monitor change back for up to two
+  seconds and checks identity, attachment and size. The journal stays, so the
+  next lease retries the restore. A monitor whose identity changed during the
+  lease is never changed, and a lease whose monitor reports no position fails
+  instead of placing Chrome at a guessed origin.
+- Stopping a macOS or Windows display helper reports its release error. On
+  Windows, a helper killed before it restored its monitor is reported too.
+- A display cleanup failure no longer replaces a launch error, a close error or
+  a cancellation. It is added as a note on the original exception.
+- `close_session` removes the session state and profile data even when stopping
+  its display fails, then raises that error.
+- `release_idle` releases every idle macOS display before it raises.
+
+### Changed
+
+- The Windows virtual display guide explains why idle pool monitors appear as
+  grey, detached tiles in Windows Settings, and how to reduce them.
 
 ## [4.4.0] - 2026-12-15
 
@@ -1355,7 +1376,8 @@ entries below.
 
 Earlier releases (0.1.0 - 0.4.9) are recorded in the git history and tags only.
 
-[Unreleased]: https://github.com/kacigaya/webskrap/compare/v4.4.0...HEAD
+[Unreleased]: https://github.com/kacigaya/webskrap/compare/v4.4.1...HEAD
+[4.4.1]: https://github.com/kacigaya/webskrap/compare/v4.4.0...v4.4.1
 [4.4.0]: https://github.com/kacigaya/webskrap/compare/v4.3.0...v4.4.0
 [4.3.0]: https://github.com/kacigaya/webskrap/compare/v4.2.0...v4.3.0
 [4.2.0]: https://github.com/kacigaya/webskrap/compare/v4.1.1...v4.2.0
