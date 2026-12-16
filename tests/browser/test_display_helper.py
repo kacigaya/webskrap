@@ -207,6 +207,20 @@ def test_run_reports_a_failed_release_before_unlocking(
     assert (directory / _helper.ERROR_FILE).read_text() == "restore failed"
 
 
+def test_run_keeps_error_notes(tmp_path: Path) -> None:
+    directory = _directory(tmp_path)
+
+    @contextmanager
+    def hold(_width: int, _height: int) -> Iterator[tuple[int, int]]:
+        error = WebSkrapError("mode failed", code=ErrorCode.BROWSER_LAUNCH)
+        error.add_note("restore failed")
+        raise error
+        yield 0, 0
+
+    assert _helper.run(directory, 800, 600, detached=True, backend=hold) == 1
+    assert (directory / _helper.ERROR_FILE).read_text() == "mode failed; restore failed"
+
+
 def test_owner_exit_releases_an_attached_helper(tmp_path: Path) -> None:
     directory = _directory(tmp_path)
     process = _spawn(directory, detached=False)

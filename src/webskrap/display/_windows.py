@@ -192,9 +192,15 @@ def _recover(monitor: _Monitor) -> None:
     _restore(monitor, previous, path)
 
 
+def _current(monitor: _Monitor) -> _Monitor | None:
+    return next(
+        (m for m in _monitors() if (m.name, m.identity) == (monitor.name, monitor.identity)), None
+    )
+
+
 def _mismatch(monitor: _Monitor, expected: _Mode, *, position: bool) -> str | None:
-    current = next((m for m in _monitors() if m.name == monitor.name), None)
-    if current is None or current.identity != monitor.identity:
+    current = _current(monitor)
+    if current is None:
         return "the monitor disappeared or changed identity"
     detach = expected.dmPelsWidth == expected.dmPelsHeight == 0
     if current.attached == detach:
@@ -220,6 +226,8 @@ def _verify(monitor: _Monitor, expected: _Mode, *, position: bool = True) -> Non
 
 def _restore(monitor: _Monitor, mode: _Mode, journal: Path) -> None:
     try:
+        if _current(monitor) is None:
+            raise _error(f"VDD monitor {monitor.name} disappeared or changed identity")
         _change(monitor.name, mode)
         _verify(monitor, mode)
     except WebSkrapError as exc:
@@ -330,7 +338,7 @@ def hold(width: int, height: int) -> Iterator[tuple[int, int]]:
                 except BaseException as exc:
                     try:
                         _restore(monitor, restore, journal)
-                    except WebSkrapError as cleanup:
+                    except Exception as cleanup:
                         exc.add_note(str(cleanup))
                     raise
             try:

@@ -314,7 +314,8 @@ def run(
 
 def _write_error(directory: Path, exc: Exception) -> None:
     with suppress(OSError):
-        (directory / ERROR_FILE).write_text(str(exc), encoding="utf-8")
+        text = "; ".join([str(exc), *getattr(exc, "__notes__", [])])
+        (directory / ERROR_FILE).write_text(text, encoding="utf-8")
 
 
 def main(argv: list[str]) -> int:

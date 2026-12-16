@@ -352,3 +352,39 @@ def test_recovery_verifies_the_restored_mode(win32, monkeypatch):
     ):
         pytest.fail("an unrecovered monitor was leased")
     assert journal.exists()
+
+
+def test_restore_leaves_a_replaced_monitor_alone(win32, monkeypatch):
+    current, changes, _, _ = win32
+    real_monitors = _windows._monitors
+
+    with (
+        pytest.raises(WebSkrapError, match="changed identity; the next virtual display lease"),
+        _windows.hold(1280, 720),
+    ):
+        monkeypatch.setattr(
+            _windows,
+            "_monitors",
+            lambda: [_windows._Monitor(m.name, m.attached, "replacement") for m in real_monitors()],
+        )
+    assert changes[-1][1:3] == (1280, 720)
+    assert current["one"].dmPelsWidth == 1280
+    assert _windows._state_path("one", ".json").exists()
+
+
+def test_failed_apply_keeps_its_error_when_rollback_cleanup_fails(win32, monkeypatch):
+    def fail_apply(name, value):
+        if value.dmPelsWidth == 1280:
+            raise WebSkrapError("DISP_CHANGE code -2", code=ErrorCode.BROWSER_LAUNCH)
+
+    def locked(_path, missing_ok=False):
+        raise PermissionError("journal in use")
+
+    monkeypatch.setattr(_windows, "_change", fail_apply)
+    monkeypatch.setattr(Path, "unlink", locked)
+    with (
+        pytest.raises(WebSkrapError, match="DISP_CHANGE code -2") as caught,
+        _windows.hold(1280, 720),
+    ):
+        pytest.fail("failed mode change was accepted")
+    assert caught.value.__notes__ == ["journal in use"]
