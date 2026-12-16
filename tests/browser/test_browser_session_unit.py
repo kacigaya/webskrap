@@ -1154,6 +1154,8 @@ class _FakeDisplay:
     async def stop(self) -> None:
         self.stopped = True
 
+    stop_after = display.VirtualDisplay.stop_after
+
     def window_args(self, args, width, height):
         return args
 
@@ -1227,6 +1229,22 @@ def test_open_keeps_a_virtual_display_for_the_session_and_close_stops_it(
     assert launches[0]["display_env"] == _FakeDisplay.env
     assert opened["virtual_display"] is True
     assert stops == [(4321, _FakeDisplay.directory)]
+
+
+def test_close_removes_the_session_when_the_display_fails_to_restore(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    _stub_session_launch(monkeypatch, tmp_path)
+    _stub_virtual_display(monkeypatch)
+    monkeypatch.setattr(browser_session, "_terminate", lambda *_args: None)
+    failure = WebSkrapError("virtual display cleanup failed", code=ErrorCode.BROWSER_LAUNCH)
+    monkeypatch.setattr(display, "stop_detached", Mock(side_effect=failure))
+
+    asyncio.run(browser_session.open_session("vd", virtual_display=True))
+    with pytest.raises(WebSkrapError, match="cleanup failed"):
+        browser_session.close_session("vd")
+
+    assert not (tmp_path / "browser" / "vd").exists()
 
 
 def test_open_places_the_window_on_a_helper_display_and_detaches_it(

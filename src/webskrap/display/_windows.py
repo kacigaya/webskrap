@@ -8,6 +8,7 @@ import json
 import os
 import re
 import sys
+import time
 from collections.abc import Iterator
 from contextlib import contextmanager
 from ctypes import wintypes
@@ -66,6 +67,10 @@ class _Mode(ctypes.Structure):
     ]
 
 
+VERIFY_TIMEOUT_S = 2.0
+DM_POSITION = 0x20
+
+
 @dataclass(frozen=True)
 class _Monitor:
     name: str
@@ -116,12 +121,17 @@ def _monitors() -> list[_Monitor]:
 def _mode(name: str, index: int = -1) -> _Mode | None:
     if sys.platform != "win32":
         return None
-    function = ctypes.WinDLL("user32", use_last_error=True).EnumDisplaySettingsW
-    function.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, ctypes.POINTER(_Mode)]
+    function = ctypes.WinDLL("user32", use_last_error=True).EnumDisplaySettingsExW
+    function.argtypes = [
+        wintypes.LPCWSTR,
+        wintypes.DWORD,
+        ctypes.POINTER(_Mode),
+        wintypes.DWORD,
+    ]
     function.restype = wintypes.BOOL
     mode = _Mode()
     mode.dmSize = ctypes.sizeof(mode)
-    return mode if function(name, index, ctypes.byref(mode)) else None
+    return mode if function(name, index, ctypes.byref(mode), 0) else None
 
 
 def _modes(name: str) -> list[_Mode]:
@@ -151,14 +161,13 @@ def _change(name: str, mode: _Mode) -> None:
 
 
 def _right_edge() -> int:
-    return max(
-        (
-            mode.x + mode.dmPelsWidth
-            for device in _devices()
-            if device.StateFlags & 1 and (mode := _mode(device.DeviceName)) is not None
-        ),
-        default=0,
-    )
+    edge = 0
+    for device in _devices():
+        if device.StateFlags & 1 and (mode := _mode(device.DeviceName)) is not None:
+            if not mode.dmFields & DM_POSITION:
+                raise _error(f"Cannot read the position of {device.DeviceName}")
+            edge = max(edge, mode.x + mode.dmPelsWidth)
+    return edge
 
 
 def _state_path(name: str, suffix: str) -> Path:
@@ -185,8 +194,49 @@ def _recover(monitor: _Monitor) -> None:
             raise ValueError("invalid saved mode")
     except (ValueError, KeyError, TypeError) as exc:
         raise _error(f"Cannot recover VDD settings from {path}: {exc}") from exc
-    _change(monitor.name, previous)
-    path.unlink()
+    _restore(monitor, previous, path)
+
+
+def _current(monitor: _Monitor) -> _Monitor | None:
+    return next(
+        (m for m in _monitors() if (m.name, m.identity) == (monitor.name, monitor.identity)), None
+    )
+
+
+def _mismatch(monitor: _Monitor, expected: _Mode) -> str | None:
+    current = _current(monitor)
+    if current is None:
+        return "the monitor disappeared or changed identity"
+    detach = expected.dmPelsWidth == expected.dmPelsHeight == 0
+    if current.attached == detach:
+        return "it is still attached" if detach else "it is not attached"
+    if detach:
+        return None
+    mode = _mode(monitor.name)
+    width, height = expected.dmPelsWidth, expected.dmPelsHeight
+    if mode is None or (mode.dmPelsWidth, mode.dmPelsHeight) != (width, height):
+        return f"it is not at {width}x{height}"
+    return None
+
+
+def _verify(monitor: _Monitor, expected: _Mode) -> None:
+    deadline = time.monotonic() + VERIFY_TIMEOUT_S
+    while (problem := _mismatch(monitor, expected)) is not None:
+        if time.monotonic() >= deadline:
+            raise _error(f"VDD monitor {monitor.name} did not change as requested: {problem}")
+        time.sleep(0.05)
+
+
+def _restore(monitor: _Monitor, mode: _Mode, journal: Path) -> None:
+    try:
+        if _current(monitor) is None:
+            raise _error(f"VDD monitor {monitor.name} disappeared or changed identity")
+        _change(monitor.name, mode)
+        _verify(monitor, mode)
+    except WebSkrapError as exc:
+        msg = f"{exc}; the next virtual display lease retries from {journal}"
+        raise _error(msg) from exc
+    journal.unlink()
 
 
 def _save_restore(monitor: _Monitor, mode: _Mode) -> Path:
@@ -276,30 +326,31 @@ def hold(width: int, height: int) -> Iterator[tuple[int, int]]:
                     )
                 selected.x = previous.x if monitor.attached else _right_edge()
                 selected.y = previous.y if monitor.attached else 0
-                selected.dmFields |= 0x20
+                if monitor.attached and not previous.dmFields & DM_POSITION:
+                    raise _error(f"Cannot read the position of {monitor.name}")
+                selected.dmFields |= DM_POSITION
                 restore = _Mode.from_buffer_copy(previous)
                 if not monitor.attached:
-                    restore.dmFields = 0x20 | 0x80000 | 0x100000
+                    restore.dmFields = DM_POSITION | 0x80000 | 0x100000
                     restore.dmPelsWidth = restore.dmPelsHeight = 0
                 journal = _save_restore(monitor, restore)
                 try:
                     _change(monitor.name, selected)
+                    _verify(monitor, selected)
                     current = _mode(monitor.name)
-                    if current is None or (current.dmPelsWidth, current.dmPelsHeight) != (
-                        width,
-                        height,
-                    ):
-                        raise _error(f"VDD did not apply the requested {width}x{height} mode")
-                except BaseException:
-                    _change(monitor.name, restore)
-                    journal.unlink()
+                    if current is None or not current.dmFields & DM_POSITION:
+                        raise _error(f"Cannot read the position of {monitor.name}")
+                except BaseException as exc:
+                    try:
+                        _restore(monitor, restore, journal)
+                    except Exception as cleanup:
+                        exc.add_note(str(cleanup))
                     raise
             try:
                 yield current.x, current.y
             finally:
                 with _claim("_desktop_layout", wait=True):
-                    _change(monitor.name, restore)
-                    journal.unlink()
+                    _restore(monitor, restore, journal)
             return
     raise _error(
         f"All {len(monitors)} VDD monitors are in use. Raise <count> in vdd_settings.xml "

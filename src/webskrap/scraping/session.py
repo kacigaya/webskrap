@@ -684,6 +684,7 @@ class WebSkrapSession:
         self._closed = True
         # MCP cancellation is level-triggered; cleanup must survive every checkpoint.
         with CancelScope(shield=True):
+            display, self._display = self._display, None
             try:
                 if self._context_id is None:
                     await self.browser.close()
@@ -693,10 +694,12 @@ class WebSkrapSession:
                         {"browserContextId": self._context_id},
                         timeout_s=5,
                     )
-            finally:
-                if self._display is not None:
-                    await self._display.stop()
-                    self._display = None
+            except BaseException as exc:
+                if display is not None:
+                    await display.stop_after(exc)
+                raise
+            if display is not None:
+                await display.stop()
 
     def _ensure_open(self) -> None:
         if self._closed:

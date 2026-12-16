@@ -108,12 +108,17 @@ def _failure(directory: Path, process: subprocess.Popen[bytes]) -> str:
 
 
 def stop(process: subprocess.Popen[bytes], directory: Path) -> None:
-    """Ask the helper to release its display, wait for it, and delete its directory."""
-    _end(process, directory)
-    _remove_directory(directory)
+    """Ask the helper to release its display, wait for it, and delete its directory.
+
+    Raises:
+        WebSkrapError: ``browser_launch`` if the helper could not restore the
+            display, or was killed first on Windows, where that leaves the
+            monitor changed. The directory is deleted first.
+    """
+    _remove_directory_or_raise(directory, killed=_end(process, directory))
 
 
-def _end(process: subprocess.Popen[bytes], directory: Path) -> None:
+def _end(process: subprocess.Popen[bytes], directory: Path) -> bool:
     (directory / RUN_FILE).unlink(missing_ok=True)
     if process.stdin is not None:
         with suppress(OSError):
@@ -123,6 +128,8 @@ def _end(process: subprocess.Popen[bytes], directory: Path) -> None:
     except subprocess.TimeoutExpired:
         process.kill()
         process.wait()
+        return True
+    return False
 
 
 def is_helper_directory(directory: Path) -> bool:
@@ -135,21 +142,40 @@ def stop_detached(pid: int, directory: Path) -> None:
 
     ``pid`` is signalled only while the lock is held and the process identity
     matches this directory (or its recorded Windows creation time).
+
+    Raises:
+        WebSkrapError: ``browser_launch`` if the helper does not stop, could
+            not restore the display, or was killed first on Windows.
     """
     (directory / RUN_FILE).unlink(missing_ok=True)
     lock = directory / LOCK_FILE
     signals = [signal.SIGTERM] if sys.platform == "win32" else [signal.SIGTERM, signal.SIGKILL]
     _wait_released(pid, lock)
+    killed = False
     for sig in signals:
         if _lock_held(lock) and _is_helper(pid, directory):
             with suppress(OSError):
                 os.kill(pid, sig)
+            killed = killed or sig != signal.SIGTERM or sys.platform == "win32"
             _wait_released(pid, lock)
     _reap(pid)
     if _lock_held(lock):
         msg = f"virtual display helper did not stop; recovery files kept at {directory}"
         raise WebSkrapError(msg, code=ErrorCode.BROWSER_LAUNCH)
+    _remove_directory_or_raise(directory, killed=killed)
+
+
+def _remove_directory_or_raise(directory: Path, *, killed: bool) -> None:
+    try:
+        reason = (directory / ERROR_FILE).read_text(encoding="utf-8", errors="replace").strip()
+    except OSError:
+        reason = ""
     _remove_directory(directory)
+    if killed and not reason and sys.platform == "win32":
+        reason = "the helper was killed before it released the display"
+    if reason:
+        msg = f"virtual display cleanup failed: {reason[:500]}"
+        raise WebSkrapError(msg, code=ErrorCode.BROWSER_LAUNCH)
 
 
 def _wait_released(pid: int, lock: Path) -> None:
@@ -264,22 +290,32 @@ def run(
         threading.Thread(target=_watch_owner, args=(owner_gone,), daemon=True).start()
     try:
         hold = backend or _backend()
-        with _hold_lock(directory / LOCK_FILE), hold(width, height) as (x, y):
-            ready = directory / f"{READY_FILE}.tmp"
-            state: dict[str, int | str] = {"x": x, "y": y}
-            if sys.platform == "win32":
-                started = windows_process_start(os.getpid())
-                if started is not None:
-                    state["created_at"] = started.isoformat()
-            ready.write_text(json.dumps(state), encoding="utf-8")
-            ready.replace(directory / READY_FILE)
-            while not owner_gone.is_set() and (directory / RUN_FILE).exists():
-                owner_gone.wait(0.2)
+        with _hold_lock(directory / LOCK_FILE):
+            try:
+                with hold(width, height) as (x, y):
+                    ready = directory / f"{READY_FILE}.tmp"
+                    state: dict[str, int | str] = {"x": x, "y": y}
+                    if sys.platform == "win32":
+                        started = windows_process_start(os.getpid())
+                        if started is not None:
+                            state["created_at"] = started.isoformat()
+                    ready.write_text(json.dumps(state), encoding="utf-8")
+                    ready.replace(directory / READY_FILE)
+                    while not owner_gone.is_set() and (directory / RUN_FILE).exists():
+                        owner_gone.wait(0.2)
+            except Exception as exc:
+                _write_error(directory, exc)
+                return 1
     except Exception as exc:
-        with suppress(OSError):
-            (directory / ERROR_FILE).write_text(str(exc), encoding="utf-8")
+        _write_error(directory, exc)
         return 1
     return 0
+
+
+def _write_error(directory: Path, exc: Exception) -> None:
+    with suppress(OSError):
+        text = "; ".join([str(exc), *getattr(exc, "__notes__", [])])
+        (directory / ERROR_FILE).write_text(text, encoding="utf-8")
 
 
 def main(argv: list[str]) -> int:

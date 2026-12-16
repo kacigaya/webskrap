@@ -19,6 +19,7 @@ from webskrap.config.models import GpuBackend, SessionConfig
 from webskrap.config.profile import ProxyConfig
 from webskrap.config.profiles import get_profile
 from webskrap.config.search import SearchEngine
+from webskrap.display import VirtualDisplay
 from webskrap.driver.cdp import CDPConnection, CDPPage
 from webskrap.driver.human import bezier_path
 from webskrap.driver.launch import CDPBrowser
@@ -123,6 +124,8 @@ class _FakeDisplay:
 
     async def stop(self) -> None:
         self.stopped += 1
+
+    stop_after = VirtualDisplay.stop_after
 
     def window_args(self, args: list[str], _width: int, _height: int) -> list[str]:
         return args

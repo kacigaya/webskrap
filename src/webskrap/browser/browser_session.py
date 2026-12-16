@@ -616,12 +616,12 @@ async def open_session(
                             screen.height,
                             virtual.window_args(config.browser_args(), screen.width, screen.height),
                         )
-            except BaseException:
+            except BaseException as exc:
                 if virtual is not None:
                     with CancelScope(shield=True):
                         if pid is not None:
                             kill_browser(pid, force=True)
-                        await virtual.stop()
+                        await virtual.stop_after(exc)
                 raise
             display_state: dict[str, Any] = {}
             if virtual is not None:
@@ -650,11 +650,14 @@ async def open_session(
                     "created_at": datetime.now(UTC).isoformat(timespec="seconds"),
                 }
                 write_state(directory, state)
-            except BaseException:
+            except BaseException as exc:
                 # Without a state file the running browser would be unreachable
                 # and would hold the profile lock against the next open.
                 kill_browser(pid, force=True)
-                _stop_display(display_state)
+                try:
+                    _stop_display(display_state)
+                except Exception as cleanup:
+                    exc.add_note(str(cleanup))
                 raise
 
         return {
@@ -781,10 +784,12 @@ def close_session(name: str, *, delete_data: bool | None = None) -> dict[str, An
         state = read_state(directory)
         if state is not None and session_running(directory, state):
             _terminate(directory, state)
-        if state is not None:
-            _stop_display(state)
-        state_path(directory).unlink(missing_ok=True)
-        deleted = delete_data and directory.is_dir() and _remove_profile(directory)
+        try:
+            if state is not None:
+                _stop_display(state)
+        finally:
+            state_path(directory).unlink(missing_ok=True)
+            deleted = delete_data and directory.is_dir() and _remove_profile(directory)
     finally:
         operation_lock.release()
     return {"session": name, "deleted_data": deleted}

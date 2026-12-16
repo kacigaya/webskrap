@@ -94,7 +94,7 @@ GPU rendering and removal on each supported macOS release before deployment.
 
 WebSkrap leases one monitor from that pool. Python calls
 [`EnumDisplayDevicesW`](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-enumdisplaydevicesw),
-`EnumDisplaySettingsW` and
+[`EnumDisplaySettingsExW`](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-enumdisplaysettingsexw) and
 [`ChangeDisplaySettingsExW`](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-changedisplaysettingsexw)
 to find the driver, set the requested mode and place Chromium on the monitor.
 A byte-range lock prevents two WebSkrap sessions of the same Windows user from
@@ -108,6 +108,20 @@ installed. A journal saved before a mode change permits restoration on the next
 lease if the helper is terminated before cleanup. Recovery refuses a journal
 whose display identity has changed. Keep driver configuration and desktop layout
 stable while sessions run. Locks do not coordinate different Windows users.
+
+After each change, WebSkrap reads the monitor back for up to two seconds. It
+checks identity, attachment and size, not position: Windows moves monitors when
+another session attaches or detaches one. If a monitor
+cannot be restored, closing the session or display raises a `browser_launch`
+error, and the next lease retries the restore from the journal. If the helper is
+killed before it restores the monitor, closing also raises that error.
+
+Windows Settings > Display shows every pool monitor while the driver is enabled.
+A pool monitor that was detached before a lease is detached again afterward and
+appears as a grey tile. This is the restored state, not a leaked display. To show fewer tiles, set `<count>` to the
+largest number of concurrent sessions. To show none between runs, disable the
+driver in Device Manager and enable it again before the next run. Both changes
+need administrator rights, so WebSkrap does not make them.
 
 Windows displays share the desktop. This does not provide an isolated desktop
 or an invisible window. Mixed DPI layouts, RDP reconnects, monitor renumbering,

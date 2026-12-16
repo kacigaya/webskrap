@@ -12,6 +12,8 @@ import asyncio
 import ctypes
 import json
 import os
+import shutil
+import signal
 import sys
 import threading
 import time
@@ -268,6 +270,27 @@ async def test_concurrent_sessions_get_separate_displays(
     display.release_idle()
     assert all(_gone(directory) for directory in directories)
     assert all(v._process.poll() is not None for v in virtuals)
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="tests macOS display removal")
+def test_macos_removes_the_display_of_a_killed_helper(backend: None) -> None:
+    from webskrap.display import _helper, _macos
+
+    runtime = _macos._Runtime()
+    before = set(runtime.displays())
+    process, directory, _origin = _helper.start(800, 600, detached=True)
+    try:
+        added = set(runtime.displays()) - before
+        assert len(added) == 1
+        process.kill()
+        assert process.wait(10) == -signal.SIGKILL
+        deadline = time.monotonic() + 10
+        while added & set(runtime.displays()):
+            assert time.monotonic() < deadline, "macOS kept the killed helper's display"
+            runtime.pump(0.05)
+    finally:
+        process.kill()
+        shutil.rmtree(directory, ignore_errors=True)
 
 
 def test_persistent_session_keeps_its_display_and_recovers_after_a_crash(
