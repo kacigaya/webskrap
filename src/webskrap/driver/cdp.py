@@ -425,8 +425,11 @@ class CDPPage:
         """Return the context id of WebSkrap's isolated world in the main frame.
 
         It shares the DOM with the page but not its JavaScript globals, and
-        needs no ``Runtime.enable``. A navigation destroys it. Repeated
-        lookups should use :meth:`shared_world` instead.
+        needs no ``Runtime.enable``. A navigation destroys it. The name is
+        fixed, so Chromium returns the document's existing world: a world per
+        call stays allocated until the frame goes away. Globals a script
+        leaves behind last until the next navigation. Repeated lookups should
+        use :meth:`shared_world`, which skips the round trip.
         """
         world = await self.send(
             "Page.createIsolatedWorld", {"frameId": self.target_id, "worldName": _WORLD_NAME}
