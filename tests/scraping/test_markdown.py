@@ -6,6 +6,8 @@ import traceback
 import pytest
 
 from webskrap import html_to_markdown
+from webskrap.scraping import results
+from webskrap.scraping.markup import Element, parse_html
 from webskrap.scraping.results import FetchResult
 
 
@@ -315,6 +317,26 @@ def test_fetch_result_markdown_cache_follows_final_url() -> None:
 
     result.final_url = "https://b.test/two/"
     assert result.markdown() == "[x](https://b.test/two/x)"
+
+
+def test_fetch_result_markdown_reuses_a_parsed_tree_but_keeps_none(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    parses: list[str] = []
+
+    def counted(html: str) -> Element:
+        parses.append(html)
+        return parse_html(html)
+
+    monkeypatch.setattr(results, "parse_html", counted)
+    queried = _result("<main><a href='x'>x</a></main>")
+    assert [element.tag for element in queried.css("a")] == ["a"]
+    assert queried.markdown() == "[x](https://example.test/x)"
+    assert len(parses) == 1
+
+    converted = _result("<p>only markdown</p>")
+    assert converted.markdown() == "only markdown"
+    assert converted._document is None
 
 
 def test_oversized_base_href_is_ignored() -> None:

@@ -78,31 +78,70 @@ def html_to_markdown(html: str, *, base_url: str | None = None, main_content: bo
     does not show it. Links keep only ``http``, ``https`` and ``mailto``
     targets, and images keep only ``http`` and ``https``.
     """
-    document = parse_html(html)
+    return tree_to_markdown(parse_html(html), len(html), base_url, main_content)
+
+
+def tree_to_markdown(
+    document: Element, size: int, base_url: str | None = None, main_content: bool = True
+) -> str:
+    """Convert a tree from ``parse_html`` as :func:`html_to_markdown` does.
+
+    ``size`` is the length of the HTML the tree was parsed from. The tree is
+    only read.
+    """
     base = base_url or ""
     if len(base) > _MAX_URL:
         base = ""
-    base_element = document.css_first("base[href]")
+    base_element, body, mains, articles = _landmarks(document)
     if base_element is not None:
         resolved = _resolve(base, base_element.attrs["href"])
         if resolved is not None and len(resolved) <= _MAX_URL:
             base = resolved
-    converter = _Converter(base, main_content, max(1_000_000, 2 * len(html)))
+    converter = _Converter(base, main_content, max(1_000_000, 2 * size))
     try:
-        return _content(document, converter, main_content)
+        return _content(body or document, mains, articles, converter, main_content)
     except RecursionError:
-        return converter.flatten(document.css_first("body") or document)
+        return converter.flatten(body or document)
 
 
-def _content(document: Element, converter: _Converter, main_content: bool) -> str:
-    body = document.css_first("body") or document
+def _landmarks(
+    document: Element,
+) -> tuple[Element | None, Element | None, list[Element], list[Element]]:
+    """Find in one walk what four selectors would: base, body, mains and articles.
+
+    They are ``base[href]`` and ``body`` (first match or None), then
+    ``main, [role=main]`` and ``article`` (every match, in document order).
+    """
+    base = body = None
+    mains: list[Element] = []
+    articles: list[Element] = []
+    for element in document.iter():
+        tag, attrs = element.tag, element.attrs
+        if tag == "base":
+            if base is None and "href" in attrs:
+                base = element
+        elif tag == "body" and body is None:
+            body = element
+        if tag == "main" or attrs.get("role") == "main":
+            mains.append(element)
+        if tag == "article":
+            articles.append(element)
+    return base, body, mains, articles
+
+
+def _content(
+    body: Element,
+    mains: list[Element],
+    articles: list[Element],
+    converter: _Converter,
+    main_content: bool,
+) -> str:
     if not main_content:
         return converter.render(body)
-    mains = [main for main in document.css("main, [role=main]") if converter.visible(main)]
-    candidate = mains[0] if mains else None
+    candidate = next((main for main in mains if converter.visible(main)), None)
     if candidate is None:
-        articles = [article for article in document.css("article") if converter.visible(article)]
-        candidate = articles[0] if len(articles) == 1 else None
+        visible = [article for article in articles if converter.visible(article)]
+        candidate = visible[0] if len(visible) == 1 else None
     if candidate is None:
         return converter.render(body)
     chosen = converter.flatten(candidate)
