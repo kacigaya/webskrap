@@ -68,6 +68,11 @@ class CDPConnection:
         #: Reply timeout for commands sent without ``timeout_s``.
         self.default_timeout_s: float = 30.0
 
+    @property
+    def closed(self) -> bool:
+        """True once the transport is gone and every command fails."""
+        return self._closed_error is not None
+
     def start(self) -> None:
         """Start the background reader. Idempotent."""
         if self._read_task is None:

@@ -19,6 +19,8 @@
 fingerprint, WebRTC, user-agent and persistent-profile control, and is the one
 to reach for by default. Unnamed headless fetches with matching browser settings
 can share Chromium while they overlap. Each gets its own cookies and storage.
+The browser of the last unnamed fetch stays open for 30 seconds, so the next
+matching fetch skips the launch. Only one idle browser is kept.
 MCP fetch tools deny file downloads, so an attachment response saves nothing.
 Headed and virtual-display fetches use separate browsers. An explicit
 `user_data_dir` uses a separate browser and keeps its on-disk state.

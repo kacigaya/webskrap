@@ -24,6 +24,7 @@ def runtime(monkeypatch: pytest.MonkeyPatch) -> FetchRuntime:
         browser = MagicMock(spec=CDPBrowser)
         browser.close = AsyncMock()
         browser.connection = MagicMock()
+        browser.connection.closed = False
         browser.connection.send = AsyncMock(
             side_effect=lambda method, *_args, **_kwargs: (
                 {"browserContextId": str(next(contexts))}
@@ -34,6 +35,7 @@ def runtime(monkeypatch: pytest.MonkeyPatch) -> FetchRuntime:
         return WebSkrapSession(name=name, config=config, profile=profile, browser=browser)
 
     monkeypatch.setattr(runtime.client, "_create_session", create)
+    monkeypatch.setattr(module, "POOL_IDLE_S", 0)
     return runtime
 
 
@@ -79,6 +81,41 @@ async def test_overlapping_unnamed_fetches_share_browser_until_last_release(runt
     first.browser.close.assert_awaited_once()
     assert runtime.client._sessions == {}
     await runtime.close()
+
+
+async def test_last_unnamed_browser_stays_warm_then_expires(runtime, monkeypatch) -> None:
+    monkeypatch.setattr(module, "POOL_IDLE_S", 0.05)
+    config, profile = SessionConfig(), get_profile(None)
+    async with runtime.use(None, config, profile) as first:
+        pass
+    first.browser.close.assert_not_awaited()
+    async with runtime.use(None, config, profile) as second:
+        assert second.browser is first.browser
+        assert second._context_id != first._context_id
+    async with runtime.use(None, SessionConfig(channel="chrome"), profile) as other:
+        assert other.browser is not first.browser
+    first.browser.close.assert_awaited_once()
+    other.browser.close.assert_not_awaited()
+    await sleep(0.2)
+    other.browser.close.assert_awaited_once()
+    assert runtime.client._sessions == {}
+    assert runtime._transient == {}
+
+
+async def test_dead_warm_browser_is_replaced_and_shutdown_closes_the_warm_one(
+    runtime, monkeypatch
+) -> None:
+    monkeypatch.setattr(module, "POOL_IDLE_S", 60)
+    config, profile = SessionConfig(), get_profile(None)
+    async with runtime.use(None, config, profile) as first:
+        pass
+    first.browser.connection.closed = True
+    async with runtime.use(None, config, profile) as second:
+        assert second.browser is not first.browser
+    first.browser.close.assert_awaited_once()
+    second.browser.close.assert_not_awaited()
+    await runtime.close()
+    second.browser.close.assert_awaited_once()
 
 
 async def test_named_pool_never_reuses_unnamed_or_incompatible_sessions(runtime, tmp_path) -> None:
@@ -537,6 +574,7 @@ async def test_failed_download_denial_never_hands_out_the_session(monkeypatch) -
         return WebSkrapSession(name=name, config=config, profile=profile, browser=browser)
 
     monkeypatch.setattr(runtime.client, "_create_session", create)
+    monkeypatch.setattr(module, "POOL_IDLE_S", 0)
     entered = False
     with pytest.raises(WebSkrapError, match="could not disable downloads") as error:
         async with runtime.use(None, SessionConfig(), get_profile(None)):
