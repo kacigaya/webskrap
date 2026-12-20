@@ -149,16 +149,16 @@ async def frames(page: CDPPage) -> list[Frame]:
     ``<iframe>`` element's content box (``DOM.getFrameOwner`` and
     ``DOM.getBoxModel``), which Chromium reports in top-level viewport
     coordinates. Frames whose owner cannot be measured (detached, hidden)
-    are left out, since nothing in them can be clicked.
+    are left out, since nothing in them can be clicked. Auto-attach starts
+    before the frame tree is read: Chromium reports the existing iframe
+    targets with the command, so they are known once the tree's reply is in.
     """
-    tree = await page.send("Page.getFrameTree")
-    found = [Frame(page, page, tree["frameTree"]["frame"].get("url", ""))]
-    await _add_child_frames(page, page, tree["frameTree"], 0.0, 0.0, found)
     targets = page.iframe_targets
     if targets is None:
         targets = await start_auto_attach(page)
-        # Existing iframe targets are reported right after the command.
-        await asyncio.sleep(0.05)
+    tree = await page.send("Page.getFrameTree")
+    found = [Frame(page, page, tree["frameTree"]["frame"].get("url", ""))]
+    await _add_child_frames(page, page, tree["frameTree"], 0.0, 0.0, found)
     for event in list(targets.values()):
         info = event.get("targetInfo", {})
         if info.get("type") != "iframe":
