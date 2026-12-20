@@ -12,7 +12,6 @@ from collections.abc import Callable, Iterable, Mapping
 from functools import partial
 from itertools import count
 from typing import Any
-from uuid import uuid4
 
 from webskrap.driver.transport import Transport as Transport
 from webskrap.errors import ErrorCode, WebSkrapError
@@ -37,6 +36,8 @@ _EVALUATE_SCRIPT = """async (source, arg) => {
   return typeof value === 'function' ? await value(arg) : await value;
 }"""
 
+
+_WORLD_NAME = "isolated"
 
 # Chromium's reply when a context id names a world a navigation destroyed.
 _STALE_CONTEXT = "Cannot find context with specified id"
@@ -421,15 +422,14 @@ class CDPPage:
         return EventRecorder(self.connection, methods, session_id=self.session_id)
 
     async def isolated_world(self) -> int:
-        """Create a fresh isolated world in the main frame and return its context id.
+        """Return the context id of WebSkrap's isolated world in the main frame.
 
         It shares the DOM with the page but not its JavaScript globals, and
         needs no ``Runtime.enable``. A navigation destroys it. Repeated
         lookups should use :meth:`shared_world` instead.
         """
         world = await self.send(
-            "Page.createIsolatedWorld",
-            {"frameId": self.target_id, "worldName": f"w{uuid4().hex[:8]}"},
+            "Page.createIsolatedWorld", {"frameId": self.target_id, "worldName": _WORLD_NAME}
         )
         return int(world["executionContextId"])
 

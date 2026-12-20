@@ -739,7 +739,7 @@ async def query_elements(
 
     Yields the elements, ready for :func:`is_visible` and :func:`human_click`;
     their remote objects are released when the block ends. The script runs in
-    a fresh isolated world, so the page cannot see or patch it.
+    an isolated world, so the page cannot see or patch it.
     """
     page = frame.page
     async with _object_group(page) as group:
