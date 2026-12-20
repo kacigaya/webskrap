@@ -157,6 +157,8 @@ async def frames(page: CDPPage) -> list[Frame]:
     targets = page.iframe_targets
     if targets is None:
         targets = await start_auto_attach(page)
+        # Existing iframe targets are reported right after the command.
+        await asyncio.sleep(0.05)
     for event in list(targets.values()):
         info = event.get("targetInfo", {})
         if info.get("type") != "iframe":
@@ -214,8 +216,6 @@ async def start_auto_attach(
         "Target.setAutoAttach",
         {"autoAttach": True, "waitForDebuggerOnStart": on_attached is not None, "flatten": True},
     )
-    # Existing iframe targets are reported right after the command.
-    await asyncio.sleep(0.05)
     return targets
 
 
