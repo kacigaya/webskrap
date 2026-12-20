@@ -202,7 +202,8 @@ async def test_read_only_schema_and_no_accessibility_domain(routed_page, monkeyp
 
     monkeypatch.setattr(page, "send", send)
     await mcp_server.browser_find(text="Action")
-    assert methods.count("DOM.describeNode") == 2
+    assert "DOM.describeNode" not in methods
+    assert "Runtime.getProperties" not in methods
     assert not any(method.startswith("Accessibility.") for method in methods)
     assert "Runtime.enable" not in methods
     assert "Runtime.releaseObjectGroup" in methods
