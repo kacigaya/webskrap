@@ -39,6 +39,8 @@ class CDPBrowser:
 
     Closing it asks Chromium to exit, kills it after :data:`CLOSE_TIMEOUT_S`,
     reaps the process, and removes the temporary profile and log it created.
+    A pipe launch on a temporary profile (``ephemeral``) is killed at once:
+    the profile is deleted next, so Chromium has nothing to flush.
     ``process`` is set for a port launch (:func:`launch` with
     ``transport="port"``); a pipe launch is tracked by ``pid`` alone.
     """
@@ -51,6 +53,7 @@ class CDPBrowser:
     #: ``Browser.getVersion`` product, such as ``Chrome/158.0.8127.88``.
     product: str = ""
     popups: PopupGate | None = None
+    ephemeral: bool = False
     _closed: bool = field(default=False, init=False)
 
     async def new_page(self, *, context_id: str | None = None) -> CDPPage:
@@ -77,13 +80,15 @@ class CDPBrowser:
         if self._closed:
             return
         self._closed = True
-        with contextlib.suppress(WebSkrapError):
-            await self.connection.send("Browser.close", timeout_s=CLOSE_TIMEOUT_S)
+        kill = self.ephemeral and self.process is None
+        if not kill:
+            with contextlib.suppress(WebSkrapError):
+                await self.connection.send("Browser.close", timeout_s=CLOSE_TIMEOUT_S)
         await self.connection.close()
         if self.process is not None:
             await asyncio.to_thread(_stop_process, self.process, CLOSE_TIMEOUT_S)
         else:
-            await asyncio.to_thread(_reap, self.pid, CLOSE_TIMEOUT_S)
+            await asyncio.to_thread(_reap, self.pid, 0 if kill else CLOSE_TIMEOUT_S)
         await asyncio.to_thread(shutil.rmtree, self.temp_dir, True)
 
 
@@ -264,6 +269,7 @@ async def launch(
             raise WebSkrapError(msg, code=ErrorCode.BROWSER_LAUNCH) from exc
         raise
     browser.product = str(version.get("product", ""))
+    browser.ephemeral = user_data_dir is None
     return browser
 
 

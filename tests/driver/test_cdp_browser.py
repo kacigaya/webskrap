@@ -3,8 +3,11 @@
 from __future__ import annotations
 
 import asyncio
+import os
+import sys
 import tempfile
 import threading
+import time
 from collections.abc import Iterator
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -212,6 +215,41 @@ async def test_port_transport_attaches_over_websocket(server: str, sandbox_suppo
     finally:
         await browser.close()
     assert browser.process.poll() is not None  # the browser process exited
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="the debugging pipe is POSIX only")
+@pytest.mark.parametrize("persistent", [False, True])
+async def test_close_kills_a_throwaway_browser_and_asks_a_persistent_one(
+    sandbox_supported: bool, tmp_path: Path, persistent: bool
+) -> None:
+    profile = tmp_path / "profile" if persistent else None
+    browser = await launch(
+        find_executable("chromium"),
+        args=[] if sandbox_supported else ["--no-sandbox"],
+        user_data_dir=profile,
+    )
+    sent: list[str] = []
+    send = browser.connection.send
+
+    async def recording(method: str, *rest: Any, **options: Any) -> Any:
+        sent.append(method)
+        return await send(method, *rest, **options)
+
+    browser.connection.send = recording  # type: ignore[method-assign]
+    await browser.close()
+    assert ("Browser.close" in sent) is persistent
+    assert not browser.temp_dir.exists()
+    if profile is not None:
+        assert (profile / "Local State").is_file()
+        return
+    deadline = time.monotonic() + 5
+    while time.monotonic() < deadline:
+        try:
+            os.killpg(browser.pid, 0)
+        except ProcessLookupError:
+            return
+        await asyncio.sleep(0.02)
+    pytest.fail("the browser's process group is still alive")
 
 
 async def test_relative_profile_is_used_by_the_browser(
