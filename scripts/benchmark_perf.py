@@ -45,6 +45,7 @@ SITE_PAGES = 12
 IDLE_WINDOW_S = 2.0
 BACKGROUND_WINDOW_S = 3.0
 LEVELS = (1, 4, 8, 16)
+HEAP_COMMANDS = 20
 _TICK = os.sysconf("SC_CLK_TCK") if hasattr(os, "sysconf") else 100
 _PIXEL_PNG = bytes.fromhex(
     "89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4"
@@ -67,6 +68,15 @@ _ASSETS = (
     + "".join(f'<img src="/asset/img/{i}.png">' for i in range(40))
     + "".join(f'<video src="/asset/media/{i}.mp4" preload="auto"></video>' for i in range(6))
     + "</body></html>"
+)
+
+
+_BLOB = bytes(8 * 1024 * 1024)
+_XHR = (
+    "<!doctype html><title>loading</title><script>"
+    "Promise.all([1, 2, 3].map((i) => fetch('/blob?' + i).then((r) => r.arrayBuffer())))"
+    ".then((buffers) => { window.kept = buffers; document.title = 'done'; });"
+    "</script>"
 )
 
 
@@ -104,6 +114,10 @@ class _Handler(BaseHTTPRequestHandler):
             body, ctype = _PLAIN.encode(), "text/html"
         elif path == "/assets":
             body, ctype = _ASSETS.encode(), "text/html"
+        elif path == "/xhr":
+            body, ctype = _XHR.encode(), "text/html"
+        elif path == "/blob":
+            body, ctype = _BLOB, "application/octet-stream"
         elif path == "/robots.txt":
             body, ctype = b"User-agent: *\nAllow: /\n", "text/plain"
         elif path.startswith("/asset/"):
@@ -364,6 +378,16 @@ async def bench_memory(client, base: str, n: int, out: Results) -> None:
             out.add("python_blocks_per_fetch", grown / 10, "blocks/fetch", "memory")
             handlers = sum(len(v) for v in session.browser.connection._handlers.values())
             out.add("cdp_handlers_retained", handlers, "handlers", "memory")
+            page = await session.new_page()
+            try:
+                await page.goto(base + "/xhr", wait_until="load", timeout_s=30)
+                while await page.evaluate("document.title") != "done":
+                    await asyncio.sleep(0.02)
+                await asyncio.sleep(0.2)
+                loaded = _tree_pss_mb(session.browser.pid)[0]
+                out.add("fetched_24mb_page_pss_mb", loaded, "MB", "memory")
+            finally:
+                await session.close_page(page)
 
 
 async def bench_idle(client, base: str, n: int, out: Results) -> None:
@@ -417,6 +441,11 @@ async def bench_crawl(client, base: str, n: int, out: Results) -> None:
             out.add("crawl_pages_per_s", rate, "pages/s", "throughput", "higher")
 
 
+async def _page_heap_kb(page: Any) -> float:
+    await page.send("HeapProfiler.collectGarbage")
+    return (await page.send("Runtime.getHeapUsage"))["usedSize"] / 1024
+
+
 async def bench_browser_session(base: str, n: int, out: Results) -> None:
     """A detached browser session: open, one command, one snapshot, close."""
     from webskrap.browser import actions, browser_session, navigation
@@ -443,6 +472,11 @@ async def bench_browser_session(base: str, n: int, out: Results) -> None:
                 "ms",
                 "latency",
             )
+            before = await browser_session.run_page_action(name, _page_heap_kb)
+            for _ in range(HEAP_COMMANDS):
+                await browser_session.run_page_action(name, cdp_session.page_state)
+            grown = await browser_session.run_page_action(name, _page_heap_kb) - before
+            out.add("page_heap_per_command_kb", grown / HEAP_COMMANDS, "kB/command", "memory")
             if index == 0:
                 directory = browser_session.sessions_root() / name
                 out.add("session_profile_kb", _dir_kb(directory), "kB", "disk")
