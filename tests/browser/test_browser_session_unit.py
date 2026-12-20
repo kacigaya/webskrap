@@ -742,7 +742,10 @@ def test_close_deletes_the_profile_unless_the_session_keeps_it(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     _stub_session_launch(monkeypatch, tmp_path)
-    monkeypatch.setattr(browser_session, "_terminate", lambda *_args: None)
+    forced: list[bool] = []
+    monkeypatch.setattr(
+        browser_session, "_terminate", lambda _directory, _state, force: forced.append(force)
+    )
     root = tmp_path / "browser"
 
     assert asyncio.run(browser_session.open_session("temp"))["keep_data"] is False
@@ -758,6 +761,7 @@ def test_close_deletes_the_profile_unless_the_session_keeps_it(
     assert asyncio.run(browser_session.open_session("kept"))["keep_data"] is True
     assert browser_session.close_session("kept", delete_data=True)["deleted_data"] is True
     assert not (root / "kept").exists()
+    assert forced == [True, False, False, True]
 
 
 def test_close_retries_while_the_profile_is_still_locked(
