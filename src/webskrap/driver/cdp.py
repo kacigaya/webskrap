@@ -285,7 +285,8 @@ class CDPPage:
             return
         await self.send("Page.enable")
         await self.send("Page.setLifecycleEventsEnabled", {"enabled": True})
-        await self.send("Network.enable")
+        buffers = {"maxTotalBufferSize": 0, "maxResourceBufferSize": 0, "maxPostDataSize": 0}
+        await self.send("Network.enable", buffers)
         self._events_enabled = True
 
     async def goto(self, url: str, *, wait_until: str, timeout_s: float) -> dict[str, Any]:
