@@ -262,8 +262,14 @@ class FetchRuntime:
                             entry.expiry = asyncio.get_running_loop().call_later(
                                 POOL_IDLE_S, self._expire, name
                             )
-                for other in retired:
-                    await self.client.close_session(other)
+                closed = await asyncio.gather(
+                    *(self.client.close_session(other) for other in retired),
+                    return_exceptions=True,
+                )
+                # Another idle pool's close error is not this fetch's failure.
+                for other, result in zip(retired, closed, strict=True):
+                    if other == name and isinstance(result, BaseException):
+                        raise result
 
     def _alive(self, name: str) -> bool:
         """False when the pool's browser is known to have gone away."""
