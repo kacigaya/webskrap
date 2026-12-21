@@ -32,6 +32,11 @@ history, so they summarize each release rather than list every change.
 - Each browser command left an isolated script world in the page until the
   next navigation, about 180 kB each. WebSkrap now reuses one world.
 - Chromium no longer keeps a copy of every response body for DevTools.
+- Linux `virtual_display`: a temporary Xvfb no longer outlives a process that
+  exits without closing its session (SIGKILL, SIGTERM, an unclosed session). A
+  small helper owns the server and stops it with its owner. Persistent
+  sessions stop their Xvfb through a pidfd and keep its cookie directory until
+  the server has exited.
 
 ## [4.5.0] - 2026-12-16
 

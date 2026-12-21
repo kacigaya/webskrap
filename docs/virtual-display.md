@@ -134,10 +134,13 @@ rewrite browser fingerprint values to compensate.
 Normal session close stops Chromium and releases its display. Persistent browser
 sessions keep the helper until browser close or recovery of a dead browser.
 Temporary macOS and Windows helpers also watch their owner's input pipe and
-release the display when that owner dies. Force-killing a Linux owner can leave
-its Xvfb alive until session cleanup. Force-killing a Windows helper can leave
-the changed layout until the next lease recovers the journal. macOS removes its
-process-owned virtual display after helper death.
+release the display when that owner dies. A temporary Linux display runs under
+a small helper. It stops Xvfb and deletes the cookie directory when the owner
+exits, even by SIGKILL. If the helper itself is killed, the kernel kills Xvfb.
+The next display start deletes the directory once its lock is free.
+Force-killing a Windows helper can leave the changed layout until the next
+lease recovers the journal. macOS removes its process-owned virtual display
+after helper death.
 
 Do not change a leased monitor manually. Restoring the recorded mode can undo
 such changes. None of the backends grants a security boundary against other

@@ -11,14 +11,18 @@ patching one token of it. No backend falls back to headless mode or to
 Each platform has its own backend behind :class:`VirtualDisplay`:
 
 - Linux: a private Xvfb server (:mod:`webskrap.display._xvfb`). The browser
-  reaches it through ``DISPLAY`` and ``XAUTHORITY``.
+  reaches it through ``DISPLAY`` and ``XAUTHORITY``. A temporary server is
+  owned by a helper (:mod:`webskrap.display._xvfb_server`) that stops it when
+  its owner exits.
 - macOS: a CoreGraphics ``CGVirtualDisplay`` (:mod:`webskrap.display._macos`).
 - Windows: one monitor of the open-source Virtual Display Driver, an IddCx
   driver an administrator installs (:mod:`webskrap.display._windows`).
 
 On macOS and Windows a helper process (:mod:`webskrap.display._helper`) holds
 the display, so it outlives the command that opened a persistent session,
-and the browser window is placed on it with ``--window-position``.
+and the browser window is placed on it with ``--window-position``. A
+temporary Linux display has a helper too, which stops Xvfb when its owner
+exits.
 
 Adding or removing a macOS display makes the whole desktop blank for a
 moment, so a stopped temporary macOS display waits :data:`IDLE_TIMEOUT_S`
@@ -70,10 +74,10 @@ class VirtualDisplay:
 
     Create with :meth:`start`; :meth:`stop` releases the display and removes
     its owner-only directory. Both are safe to call from async code. A
-    process killed without running :meth:`stop` (SIGKILL) leaves a Linux
-    Xvfb running, as it would a temporary browser profile. On macOS and
-    Windows the helper notices that its owner is gone and releases the
-    display, unless it was started ``detached``.
+    process killed without running :meth:`stop` (SIGKILL) releases its
+    display too. A temporary Linux Xvfb is stopped by its helper, and on macOS
+    and Windows the helper notices that its owner is gone, unless the display
+    was started ``detached``.
     """
 
     def __init__(
@@ -92,7 +96,7 @@ class VirtualDisplay:
 
     @property
     def pid(self) -> int:
-        """Return the process that holds the display (Xvfb or the helper)."""
+        """Return the process that holds the display: Xvfb if detached, else its helper."""
         return self._process.pid
 
     @property
@@ -115,7 +119,8 @@ class VirtualDisplay:
             width: Screen width in pixels.
             height: Screen height in pixels.
             detached: Keep the display after this process exits, for a
-                persistent browser session. Linux Xvfb always outlives it.
+                persistent browser session. A detached Linux Xvfb outlives it;
+                a temporary one does not.
 
         Raises:
             WebSkrapError: ``browser_launch`` if this host cannot provide a
@@ -136,7 +141,7 @@ class VirtualDisplay:
     @classmethod
     def _start(cls, width: int, height: int, detached: bool = False) -> VirtualDisplay:
         if sys.platform.startswith("linux"):
-            process, display, directory = _xvfb.start(width, height)
+            process, display, directory = _xvfb.start(width, height, detached=detached)
             return cls(process, display, directory)
         reusable = sys.platform == "darwin" and not detached
         if reusable and (idle := _take_idle(width, height)) is not None:
