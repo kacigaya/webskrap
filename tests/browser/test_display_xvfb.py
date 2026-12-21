@@ -454,7 +454,7 @@ def test_stop_detached_waits_for_a_killed_display_to_release_its_lock(
         assert holder.stdout is not None
         assert holder.stdout.readline() == b"ok\n"
         _xvfb.stop_detached(holder.pid, directory)
-        assert holder.poll() is not None
+        holder.wait(timeout=5)
     finally:
         holder.kill()
         holder.wait(timeout=5)

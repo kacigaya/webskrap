@@ -143,6 +143,8 @@ def stop_detached(pid: int, directory: Path) -> None:
 
     A persistent browser session keeps its display after the opening command
     exits. The directory is deleted only when its Xvfb no longer holds the lock.
+    The lock gets up to STOP_TIMEOUT_S to clear: an exiting process loses its
+    command line before its files close.
 
     Raises:
         WebSkrapError: If the display does not stop; its files are kept.
@@ -152,6 +154,9 @@ def stop_detached(pid: int, directory: Path) -> None:
     if not _signal_pidfd(pid, directory):
         _signal_pid(pid, directory)
     lock = directory / LOCK_FILE
+    deadline = time.monotonic() + STOP_TIMEOUT_S
+    while _xvfb_server.lock_held(lock) and time.monotonic() < deadline:
+        time.sleep(0.05)
     if _xvfb_server.lock_held(lock) or (not lock.exists() and _is_display(pid, directory)):
         msg = f"Xvfb did not stop; display files kept at {directory}"
         raise WebSkrapError(msg, code=ErrorCode.BROWSER_LAUNCH)
