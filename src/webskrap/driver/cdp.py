@@ -37,8 +37,6 @@ _EVALUATE_SCRIPT = """async (source, arg) => {
 }"""
 
 
-_WORLD_NAME = "isolated"
-
 # Chromium's reply when a context id names a world a navigation destroyed.
 _STALE_CONTEXT = "Cannot find context with specified id"
 
@@ -426,18 +424,20 @@ class CDPPage:
         """Start recording ``methods`` events from this page."""
         return EventRecorder(self.connection, methods, session_id=self.session_id)
 
-    async def isolated_world(self) -> int:
-        """Return the context id of WebSkrap's isolated world in the main frame.
+    async def isolated_world(self, name: str = "isolated") -> int:
+        """Return the context id of the isolated world ``name`` in the main frame.
 
         It shares the DOM with the page but not its JavaScript globals, and
-        needs no ``Runtime.enable``. A navigation destroys it. The name is
-        fixed, so Chromium returns the document's existing world: a world per
-        call stays allocated until the frame goes away. Globals a script
-        leaves behind last until the next navigation. Repeated lookups should
-        use :meth:`shared_world`, which skips the round trip.
+        needs no ``Runtime.enable``. A navigation destroys it. Chromium returns
+        the document's existing world for a name it has seen, and keeps every
+        world until the frame goes away, so names are fixed. Globals a script
+        leaves behind last until the next navigation. Internal scripts use
+        this world; :meth:`evaluate` uses :meth:`shared_world`, so a caller's
+        script cannot change theirs. Repeated lookups should use
+        :meth:`shared_world`, which skips the round trip.
         """
         world = await self.send(
-            "Page.createIsolatedWorld", {"frameId": self.target_id, "worldName": _WORLD_NAME}
+            "Page.createIsolatedWorld", {"frameId": self.target_id, "worldName": name}
         )
         return int(world["executionContextId"])
 
@@ -449,7 +449,7 @@ class CDPPage:
         Chromium reports the context gone, and the next call makes a new one.
         """
         if self._shared_world is None:
-            self._shared_world = await self.isolated_world()
+            self._shared_world = await self.isolated_world("shared")
         return self._shared_world
 
     def forget_world(self) -> None:

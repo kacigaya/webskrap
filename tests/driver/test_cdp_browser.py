@@ -179,10 +179,10 @@ async def test_evaluate_keeps_one_world_per_document(server: str, sandbox_suppor
         created = 0
         create_world = page.isolated_world
 
-        async def counted_world() -> int:
+        async def counted_world(name: str = "isolated") -> int:
             nonlocal created
             created += 1
-            return await create_world()
+            return await create_world(name)
 
         page.isolated_world = counted_world  # type: ignore[method-assign]
         for path in ("/csp", "/image-page"):

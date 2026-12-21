@@ -349,3 +349,14 @@ async def test_find_strips_only_structural_refs(tree, phrase):
     assert count == 1
     assert selected == tree
     assert (await cdp_snapshot.matching_snapshot(tree, re.compile("e12"), 20))[1] == 0
+
+
+@pytest.mark.browser
+async def test_caller_scripts_cannot_change_internal_snapshots(page):
+    await set_page_content(page, "<main><a href='/x'>Link</a><button>Go</button></main>")
+    before = await cdp_snapshot.snapshot(page)
+    await page.evaluate(
+        "() => { Element.prototype.getAttribute = () => 'patched';"
+        " document.querySelectorAll = () => []; }"
+    )
+    assert await cdp_snapshot.snapshot(page) == before
