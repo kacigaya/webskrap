@@ -4,9 +4,10 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Awaitable
 from contextlib import AsyncExitStack, asynccontextmanager
 from dataclasses import dataclass
+from typing import Any, TypeVar
 from uuid import uuid4
 
 from anyio import CancelScope
@@ -19,6 +20,7 @@ from webskrap.scraping.client import WebSkrapClient
 from webskrap.scraping.session import WebSkrapSession
 
 logger = logging.getLogger("webskrap.fetch")
+T = TypeVar("T")
 
 MAX_FETCH_CONCURRENCY = 8
 MAX_FETCH_SESSIONS = 8
@@ -92,7 +94,7 @@ class FetchRuntime:
         self._entries: dict[str, _NamedEntry] = {}
         self._named: dict[str, _Pool] = {}
         self._transient: dict[str, _Pool] = {}
-        self._expiring: set[asyncio.Task[None]] = set()
+        self._cleanup: set[asyncio.Future[Any]] = set()
         self._closed = False
 
     def _ensure_open(self) -> None:
@@ -267,10 +269,14 @@ class FetchRuntime:
                             entry.expiry = asyncio.get_running_loop().call_later(
                                 POOL_IDLE_S, self._expire, name
                             )
-                closed = await asyncio.gather(
-                    *(self.client.close_session(other) for other in retired),
-                    return_exceptions=True,
+                # A task of its own: a caller's cancellation must not stop a browser's close.
+                closing = self._track(
+                    asyncio.gather(
+                        *(self.client.close_session(other) for other in retired),
+                        return_exceptions=True,
+                    )
                 )
+                closed = await asyncio.shield(closing)
                 # Another idle pool's close error is not this fetch's failure.
                 for other, result in zip(retired, closed, strict=True):
                     if other == name and isinstance(result, BaseException):
@@ -281,10 +287,15 @@ class FetchRuntime:
         session = self.client._sessions.get(name)
         return session is None or not session.browser.connection.closed
 
+    def _track(self, work: Awaitable[T]) -> asyncio.Future[T]:
+        """Run ``work`` as a task that :meth:`close` waits for."""
+        task = asyncio.ensure_future(work)
+        self._cleanup.add(task)
+        task.add_done_callback(self._cleanup.discard)
+        return task
+
     def _expire(self, name: str) -> None:
-        task = asyncio.ensure_future(self._close_idle(name))
-        self._expiring.add(task)
-        task.add_done_callback(self._expiring.discard)
+        self._track(self._close_idle(name))
 
     async def _close_idle(self, name: str) -> None:
         async with self._lock:
@@ -345,7 +356,7 @@ class FetchRuntime:
                     closing = [
                         self._start_close(name, entry) for name, entry in self._entries.items()
                     ]
-                await asyncio.gather(*self._expiring, return_exceptions=True)
+                await asyncio.gather(*self._cleanup, return_exceptions=True)
                 results = await asyncio.gather(*closing, return_exceptions=True)
                 if error := next(
                     (result for result in results if isinstance(result, BaseException)), None

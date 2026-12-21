@@ -154,10 +154,42 @@ async def test_idle_close_errors_are_logged_and_other_pools_never_fail_a_fetch(
     other.browser.close.side_effect = RuntimeError("close failed")
     (name,) = runtime._transient
     runtime._expire(name)
-    await asyncio.gather(*runtime._expiring)
+    await asyncio.gather(*runtime._cleanup)
     assert "could not close idle fetch browser" in caplog.text
     assert runtime._transient == {}
     await runtime.close()
+
+
+async def test_cancelling_a_fetch_never_stops_retiring_an_idle_browser(
+    runtime, monkeypatch
+) -> None:
+    monkeypatch.setattr(module, "POOL_IDLE_S", 60)
+    profile = get_profile(None)
+    async with runtime.use(None, SessionConfig(), profile) as warm:
+        pass
+    closing, release, closed = asyncio.Event(), asyncio.Event(), asyncio.Event()
+
+    async def slow_close() -> None:
+        closing.set()
+        await release.wait()
+        closed.set()
+
+    warm.browser.close.side_effect = slow_close
+
+    async def other_fetch() -> None:
+        async with runtime.use(None, SessionConfig(channel="chrome"), profile):
+            pass
+
+    task = asyncio.ensure_future(other_fetch())
+    await closing.wait()
+    for _ in range(3):
+        task.cancel()
+        await asyncio.sleep(0)
+    release.set()
+    await asyncio.gather(task, return_exceptions=True)
+    await runtime.close()
+    assert closed.is_set()
+    assert runtime.client._sessions == {}
 
 
 async def test_named_pool_never_reuses_unnamed_or_incompatible_sessions(runtime, tmp_path) -> None:
