@@ -20,7 +20,12 @@ history, so they summarize each release rather than list every change.
 - A throwaway browser, or a browser session whose profile is deleted, is
   stopped at once on close instead of after its own shutdown.
 - `FetchResult.markdown()` reuses the tree that `css()` parsed, and Markdown
-  conversion finds the main content in one pass.
+  conversion finds the main content in one pass. Treat elements from `css()`
+  as read-only: a change to them now shows in `markdown()`.
+- Browser commands share one isolated world per document. A global that a
+  script sets there stays until the next navigation.
+- Pages no longer keep response bodies for DevTools, so a raw
+  `Network.getResponseBody` call on a WebSkrap page fails.
 
 ### Fixed
 
