@@ -9,7 +9,18 @@ import pytest
 from conftest import set_page_content
 
 from webskrap import SessionConfig, WebSkrapClient, challenges
-from webskrap.challenges import Detection, blocked_hint, detect, raise_for_challenge
+from webskrap.challenges import (
+    Detection,
+    blocked_hint,
+    datadome,
+    detect,
+    guarded,
+    perimeterx,
+    raise_for_challenge,
+    recaptcha,
+    turnstile,
+)
+from webskrap.challenges.recaptcha import Widget
 from webskrap.driver.cdp import CDPPage
 from webskrap.errors import ErrorCode, WebSkrapError, error_payload, tool_message
 
@@ -232,3 +243,113 @@ async def test_settle_reads_a_reload_that_already_happened() -> None:
         page, events, challenge, wait_until="load", deadline=time.monotonic() + 5
     )
     assert settled is real
+
+
+BOX = {"x": 100.0, "y": 200.0, "width": 40.0, "height": 40.0}
+FLAGS = ("solve_datadome", "solve_perimeterx", "solve_cloudflare", "solve_recaptcha")
+
+
+@pytest.fixture
+def lookups(monkeypatch: pytest.MonkeyPatch) -> dict[str, AsyncMock]:
+    mocks = {flag: AsyncMock(return_value=None) for flag in FLAGS}
+    monkeypatch.setattr(datadome, "locate", mocks["solve_datadome"])
+    monkeypatch.setattr(perimeterx, "measure", mocks["solve_perimeterx"])
+    monkeypatch.setattr(turnstile, "locate", mocks["solve_cloudflare"])
+    monkeypatch.setattr(recaptcha, "locate", mocks["solve_recaptcha"])
+    return mocks
+
+
+@pytest.fixture
+def sleep(monkeypatch: pytest.MonkeyPatch) -> AsyncMock:
+    mock = AsyncMock()
+    monkeypatch.setattr("webskrap.challenges.asyncio.sleep", mock)
+    return mock
+
+
+async def test_guard_solves_a_press_and_hold_covering_the_page(lookups, sleep, monkeypatch) -> None:
+    held: list[object] = []
+    lookups["solve_perimeterx"].side_effect = lambda _page: None if held else (BOX, 1)
+    hold = AsyncMock(side_effect=lambda *_: held.append(True))
+    monkeypatch.setattr(perimeterx, "_hold", hold)
+    act = AsyncMock()
+    with pytest.raises(WebSkrapError) as error:
+        await guarded(MagicMock(spec=CDPPage), act, {"solve_perimeterx": True})
+    assert error.value.code is ErrorCode.CHALLENGE_SOLVED
+    hold.assert_awaited_once()
+    act.assert_not_awaited()
+
+
+async def test_guard_ticks_a_drawn_turnstile_checkbox_and_runs_the_action(
+    lookups, sleep, monkeypatch
+) -> None:
+    clicks: list[object] = []
+    lookups["solve_cloudflare"].side_effect = lambda _page: None if clicks else BOX
+    monkeypatch.setattr(turnstile, "wander", AsyncMock())
+    click = AsyncMock(side_effect=lambda *_: clicks.append(True))
+    monkeypatch.setattr(turnstile, "click", click)
+    act = AsyncMock()
+    await guarded(MagicMock(spec=CDPPage), act, {"solve_cloudflare": True})
+    click.assert_awaited_once()
+    act.assert_awaited_once()
+
+
+async def test_guard_ticks_an_unticked_recaptcha_and_runs_the_action(
+    lookups, sleep, monkeypatch
+) -> None:
+    clicks: list[object] = []
+    lookups["solve_recaptcha"].side_effect = lambda _page: Widget(
+        "reCAPTCHA", BOX, bool(clicks), False
+    )
+    monkeypatch.setattr(recaptcha, "wander", AsyncMock())
+    click = AsyncMock(side_effect=lambda *_: clicks.append(True))
+    monkeypatch.setattr(recaptcha, "click", click)
+    act = AsyncMock()
+    await guarded(MagicMock(spec=CDPPage), act, {"solve_recaptcha": True})
+    click.assert_awaited_once()
+    act.assert_awaited_once()
+
+
+async def test_guard_leaves_an_already_ticked_recaptcha_alone(lookups, sleep, monkeypatch) -> None:
+    lookups["solve_recaptcha"].return_value = Widget("reCAPTCHA", BOX, True, False)
+    wander = AsyncMock()
+    click = AsyncMock()
+    monkeypatch.setattr(recaptcha, "wander", wander)
+    monkeypatch.setattr(recaptcha, "click", click)
+    act = AsyncMock()
+    await guarded(MagicMock(spec=CDPPage), act, {"solve_recaptcha": True})
+    wander.assert_not_awaited()
+    click.assert_not_awaited()
+    sleep.assert_not_awaited()
+    act.assert_awaited_once()
+
+
+async def test_guard_reports_a_recaptcha_image_challenge_as_blocked(
+    lookups, sleep, monkeypatch
+) -> None:
+    lookups["solve_recaptcha"].return_value = Widget("reCAPTCHA", BOX, False, True)
+    click = AsyncMock()
+    monkeypatch.setattr(recaptcha, "click", click)
+    act = AsyncMock()
+    with pytest.raises(WebSkrapError) as error:
+        await guarded(MagicMock(spec=CDPPage), act, {"solve_recaptcha": True})
+    assert error.value.code is ErrorCode.BLOCKED
+    assert "reCAPTCHA" in str(error.value)
+    click.assert_not_awaited()
+    act.assert_not_awaited()
+
+
+async def test_guard_without_flags_runs_the_action_with_no_lookup(lookups) -> None:
+    act = AsyncMock()
+    await guarded(MagicMock(spec=CDPPage), act, dict.fromkeys(FLAGS, False))
+    act.assert_awaited_once()
+    for mock in lookups.values():
+        mock.assert_not_awaited()
+
+
+async def test_guard_checks_only_the_enabled_flags(lookups) -> None:
+    act = AsyncMock()
+    await guarded(MagicMock(spec=CDPPage), act, {"solve_cloudflare": True})
+    act.assert_awaited_once()
+    lookups["solve_cloudflare"].assert_awaited_once()
+    for flag in ("solve_datadome", "solve_perimeterx", "solve_recaptcha"):
+        lookups[flag].assert_not_awaited()

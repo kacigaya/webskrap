@@ -25,6 +25,7 @@ from rich.table import Table
 from webskrap.browser import actions, browser_session, live_view
 from webskrap.browser.actions import DEFAULT_ACTION_TIMEOUT_MS, ELEMENT_ACTIONS
 from webskrap.browser.browser_session import DEFAULT_NAVIGATION_TIMEOUT_MS, SessionPage
+from webskrap.challenges import guarded
 from webskrap.config.models import GpuBackend
 from webskrap.config.parsing import (
     parse_element_state,
@@ -597,6 +598,28 @@ def _register_element_command(name: str, help_text: str) -> None:
         value: Annotated[list[str] | None, typer.Argument(help="Value(s) for the action.")] = None,
         session: SessionOption = "default",
         timeout_ms: ActionTimeoutOption = DEFAULT_ACTION_TIMEOUT_MS,
+        solve_cloudflare: Annotated[
+            bool,
+            typer.Option("--solve-cloudflare", help="First click a drawn Turnstile checkbox."),
+        ] = False,
+        solve_datadome: Annotated[
+            bool,
+            typer.Option(
+                "--solve-datadome", help="First drag a DataDome slider covering the page."
+            ),
+        ] = False,
+        solve_perimeterx: Annotated[
+            bool,
+            typer.Option(
+                "--solve-perimeterx", help="First hold a HUMAN Press & Hold covering the page."
+            ),
+        ] = False,
+        solve_recaptcha: Annotated[
+            bool,
+            typer.Option(
+                "--solve-recaptcha", help="First click a drawn reCAPTCHA or hCaptcha checkbox."
+            ),
+        ] = False,
         format: FormatOption = "human",
     ) -> None:
         output_format = parse_output_format(format)
@@ -606,9 +629,15 @@ def _register_element_command(name: str, help_text: str) -> None:
             actions.element_arguments(name, values)
         except WebSkrapError as exc:
             fail(exc, output_format)
+        solving = {
+            "solve_cloudflare": solve_cloudflare,
+            "solve_datadome": solve_datadome,
+            "solve_perimeterx": solve_perimeterx,
+            "solve_recaptcha": solve_recaptcha,
+        }
 
         async def action(page: SessionPage) -> dict[str, Any]:
-            await actions.element_action(page, name, target, values)
+            await guarded(page, lambda: actions.element_action(page, name, target, values), solving)
             return await actions.page_state(page)
 
         _emit_action(session, action, output_format, timeout_ms=timeout_ms)

@@ -9,7 +9,31 @@ history, so they summarize each release rather than list every change.
 
 ## [Unreleased]
 
+### Added
+
+- Challenges drawn over a page after it loaded are cleared before a human
+  action, as a single-page app shows after one of its requests is refused.
+  `solve_datadome` drags DataDome's slider and `solve_perimeterx` holds HUMAN's
+  Press & Hold. Each is checked again when the click point is covered.
+- `solve_cloudflare` and `solve_recaptcha` tick a drawn Turnstile, reCAPTCHA or
+  hCaptcha checkbox before the action, which then runs normally. An image
+  challenge raises `blocked`.
+- Python `WebSkrapSession.human_click` and `human_type` apply the `solve_*`
+  flags. `WebSkrapSession.solve_challenges(page)` runs the same checks at the
+  caller's own points and returns `True` when it solved a slider or Press & Hold.
+- MCP `browser_interact` takes `solve_cloudflare`, `solve_datadome`,
+  `solve_perimeterx` and `solve_recaptcha`.
+- CLI `webskrap browser click|dblclick|hover|check|uncheck|fill|type|select`
+  take `--solve-cloudflare`, `--solve-datadome`, `--solve-perimeterx` and
+  `--solve-recaptcha`.
+- `challenge_solved` error code (CLI exit status 13). It means a slider or
+  Press & Hold covered the page and was solved, so the action was not performed.
+  The refused request was not replayed: repeat the triggering action, then this one.
+
 ### Changed
+
+- A Python session with `solve_cloudflare` or `solve_recaptcha` on now ticks a
+  drawn checkbox before its next `human_click` or `human_type`.
 
 - The last unnamed MCP fetch keeps its headless browser open for 30 seconds,
   so the next matching fetch skips the launch. Each fetch still gets its own

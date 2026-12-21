@@ -18,6 +18,7 @@ from webskrap.challenges.datadome import Slider, box, drag_path, locate
 from webskrap.driver.cdp import CDPPage
 from webskrap.driver.cdp_dom import Frame
 from webskrap.errors import ErrorCode, WebSkrapError
+from webskrap.scraping.session import WebSkrapSession
 
 CAPTCHA = {"provider": "DataDome", "kind": "challenge", "reloads": False}
 HANDLE = {"x": 60.0, "y": 300.0, "width": 40.0, "height": 40.0}
@@ -171,6 +172,119 @@ async def test_a_gesture_cut_short_by_navigation_still_counts(gesture) -> None:
     slider = Slider(MagicMock(spec=CDPPage))
     await slider.step()
     assert slider.slides == 1
+
+
+COVERED = "another element covers the click point of: #buy"
+SOLVE = {"solve_datadome": True}
+
+
+@pytest.fixture
+def overlay(monkeypatch: pytest.MonkeyPatch) -> dict[str, AsyncMock]:
+    mocks = {"locate": AsyncMock(return_value=None), "sleep": AsyncMock()}
+    monkeypatch.setattr(datadome, "locate", mocks["locate"])
+    monkeypatch.setattr("webskrap.challenges.asyncio.sleep", mocks["sleep"])
+
+    async def step(self: Slider) -> None:
+        self.seen = True
+
+    monkeypatch.setattr(Slider, "step", step)
+    return mocks
+
+
+async def test_guard_clears_an_overlay_and_skips_the_action(overlay) -> None:
+    overlay["locate"].side_effect = [(HANDLE, SLOT), None, None]
+    act = AsyncMock()
+    with pytest.raises(WebSkrapError) as error:
+        await challenges.guarded(MagicMock(spec=CDPPage), act, SOLVE)
+    assert error.value.code is ErrorCode.CHALLENGE_SOLVED
+    act.assert_not_awaited()
+
+
+async def test_guard_keeps_solving_an_overlay_missed_by_one_lookup(overlay) -> None:
+    overlay["locate"].side_effect = [(HANDLE, SLOT), None, (HANDLE, SLOT), None, None]
+    steps = AsyncMock()
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(Slider, "step", steps)
+        with pytest.raises(WebSkrapError) as error:
+            await challenges.guarded(MagicMock(spec=CDPPage), AsyncMock(), SOLVE)
+    assert error.value.code is ErrorCode.CHALLENGE_SOLVED
+    assert steps.await_count == 2
+    assert overlay["locate"].await_count == 5
+
+
+async def test_guard_clears_an_overlay_drawn_over_a_covered_click(overlay) -> None:
+    overlay["locate"].side_effect = [None, (HANDLE, SLOT), None, None]
+    original = WebSkrapError(COVERED, code=ErrorCode.USAGE)
+    act = AsyncMock(side_effect=original)
+    with pytest.raises(WebSkrapError) as error:
+        await challenges.guarded(MagicMock(spec=CDPPage), act, SOLVE)
+    assert error.value.code is ErrorCode.CHALLENGE_SOLVED
+    assert error.value.__cause__ is original
+    act.assert_awaited_once()
+
+
+async def test_guard_runs_the_action_once_without_an_overlay(overlay) -> None:
+    act = AsyncMock()
+    await challenges.guarded(MagicMock(spec=CDPPage), act, SOLVE)
+    act.assert_awaited_once()
+    overlay["locate"].assert_awaited_once()
+    overlay["sleep"].assert_not_awaited()
+
+
+async def test_clear_reports_a_slider_that_never_clears_as_blocked(overlay, monkeypatch) -> None:
+    overlay["locate"].return_value = (HANDLE, SLOT)
+
+    async def step(self: Slider) -> None:
+        self.seen = True
+        self.deadline = 0.0
+
+    monkeypatch.setattr(Slider, "step", step)
+    with pytest.raises(WebSkrapError) as error:
+        await challenges.guarded(MagicMock(spec=CDPPage), AsyncMock(), SOLVE)
+    assert error.value.code is ErrorCode.BLOCKED
+    assert "DataDome" in str(error.value)
+    assert "covers the click point" not in str(error.value)
+
+
+async def test_guard_reraises_a_covered_click_without_a_slider(overlay) -> None:
+    original = WebSkrapError(COVERED, code=ErrorCode.USAGE)
+    with pytest.raises(WebSkrapError) as error:
+        await challenges.guarded(MagicMock(spec=CDPPage), AsyncMock(side_effect=original), SOLVE)
+    assert error.value is original
+
+
+def _session(solve_datadome: bool) -> WebSkrapSession:
+    session = object.__new__(WebSkrapSession)
+    session.name = "default"
+    session.config = SessionConfig(solve_datadome=solve_datadome)
+    session._closed = False
+    return session
+
+
+def _page() -> MagicMock:
+    page = MagicMock(spec=CDPPage)
+    page.default_timeout_s = 5.0
+    return page
+
+
+async def test_session_leaves_the_page_alone_without_the_flag(overlay, monkeypatch) -> None:
+    element_action = AsyncMock()
+    monkeypatch.setattr(datadome.cdp_dom, "element_action", element_action)
+    session = _session(solve_datadome=False)
+    assert await session.solve_challenges(_page()) is False
+    await session.human_click(_page(), "#buy")
+    element_action.assert_awaited_once()
+    overlay["locate"].assert_not_awaited()
+
+
+async def test_session_click_is_skipped_when_an_overlay_is_solved(overlay, monkeypatch) -> None:
+    element_action = AsyncMock()
+    monkeypatch.setattr(datadome.cdp_dom, "element_action", element_action)
+    overlay["locate"].side_effect = [(HANDLE, SLOT), None, None]
+    with pytest.raises(WebSkrapError) as error:
+        await _session(solve_datadome=True).human_click(_page(), "#buy")
+    assert error.value.code is ErrorCode.CHALLENGE_SOLVED
+    element_action.assert_not_awaited()
 
 
 def _captcha_page(responses: list[Any]) -> tuple[MagicMock, MagicMock]:

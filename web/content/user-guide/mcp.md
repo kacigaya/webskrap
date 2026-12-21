@@ -70,7 +70,7 @@ python -m webskrap.interfaces.mcp_server
 | `browser_text` | Visible body text, windowed in the browser without an accessibility tree. |
 | `browser_find` | Find accessible elements by text or regex with minimal ancestor context. |
 | `browser_snapshot` | Aria snapshot of the page with `eN` element refs. |
-| `browser_interact` | Click, fill, type, select, hover, check, or uncheck an element. |
+| `browser_interact` | Click, fill, type, select, hover, check, or uncheck an element. `solve_*` flags clear challenges drawn over the page first. |
 | `browser_press` | Press a keyboard key on the page. |
 | `browser_solve_captcha` | Click a reCAPTCHA v2 or hCaptcha checkbox inside a form and report `captcha.state`. |
 | `browser_wait_for` | Wait for text to appear or disappear, a ref or selector state, or a load state. |

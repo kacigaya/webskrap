@@ -19,6 +19,11 @@ Two kinds are told apart, because they need different fixes:
 - A *block* refuses the client outright (a Cloudflare block page, an Akamai
   edge reference page). Only a different exit IP or fingerprint helps.
 
+Challenges can also appear after the page loaded. :func:`guarded` runs an
+action with the enabled ones cleared first: DataDome's slider and HUMAN's
+Press & Hold, drawn over a single-page app after one of its requests was
+refused, and a Turnstile, reCAPTCHA or hCaptcha checkbox drawn in the page.
+
 A block is reported only when the provider's own response markers agree with
 the page: Cloudflare's ``server`` header with its error-page structure or the
 response's Ray ID, or Akamai's ``AkamaiGHost`` server with an edge reference
@@ -29,7 +34,7 @@ from __future__ import annotations
 
 import asyncio
 import time
-from collections.abc import Mapping
+from collections.abc import Awaitable, Callable, Mapping
 from contextlib import suppress
 from dataclasses import dataclass
 from typing import Any, Literal, Protocol
@@ -45,6 +50,7 @@ BlockKind = Literal["challenge", "block"]
 INTERSTITIAL_TIMEOUT_S = 15.0
 RELOAD_GRACE_S = 10.0
 _POLL_S = 0.25
+_CLEAR_POLL_S = 0.5
 _PROVIDERS = ("DataDome", "Cloudflare", "Akamai", "Fastly", "PerimeterX", "reCAPTCHA", "hCaptcha")
 _SOLVERS = {
     "Cloudflare": ("solve_cloudflare", "clicks its Turnstile checkbox"),
@@ -460,3 +466,118 @@ async def settle(
             current_loader, current = loader, document
             with suppress(WebSkrapError):
                 await page.wait_lifecycle(events, loader, wait_until, limit, "the reloaded page")
+
+
+async def guarded(
+    page: CDPPage, act: Callable[[], Awaitable[None]], solving: Mapping[str, bool]
+) -> None:
+    """Run ``act`` on ``page`` with the challenges ``solving`` enables cleared first.
+
+    See :func:`clear`. A cover is looked for again when ``act`` finds its click
+    point covered. With every ``solve_*`` flag off, ``act`` runs unchanged.
+
+    Raises:
+        WebSkrapError: ``challenge_solved`` after a cover was cleared, without
+            running or finishing ``act``, since the request the provider
+            refused is not replayed; ``blocked`` when a challenge did not
+            clear; otherwise whatever ``act`` raised.
+    """
+    if await clear(page, solving):
+        raise _solved()
+    try:
+        await act()
+    except WebSkrapError as exc:
+        covered = exc.code is ErrorCode.USAGE and "covers the click point" in str(exc)
+        if not covered or not await clear(page, solving):
+            raise
+        raise _solved() from exc
+
+
+async def clear(page: CDPPage, solving: Mapping[str, bool]) -> bool:
+    """Solve the challenges ``solving`` enables that ``page`` shows now.
+
+    DataDome's slider and HUMAN's Press & Hold cover the page after a refused
+    request; they are solved until gone. A drawn Turnstile, reCAPTCHA or
+    hCaptcha checkbox is ticked until it is gone or ticked. Costs one lookup
+    per enabled flag when nothing is drawn; HUMAN's reads the whole DOM. Each
+    challenge found gets its own solver deadline.
+
+    Returns:
+        True when a cover was cleared: the request it refused was not replayed.
+
+    Raises:
+        WebSkrapError: ``blocked`` when a challenge did not clear in time, or
+            a reCAPTCHA or hCaptcha image challenge opened.
+    """
+    for flag, kind, pending, covers in _clearable():
+        if solving.get(flag) and await _clear_one(page, kind, pending, solving) and covers:
+            return True
+    return False
+
+
+class _Solver(Protocol):
+    deadline: float
+
+    async def step(self) -> None: ...
+
+
+_Pending = Callable[[CDPPage], Awaitable[str | None]]
+
+
+def _clearable() -> tuple[tuple[str, Callable[[CDPPage], _Solver], _Pending, bool], ...]:
+    """Return each ``solve_*`` flag's solver, pending check and whether it covers the page."""
+    from webskrap.challenges import datadome, perimeterx, recaptcha, turnstile
+
+    async def slider(page: CDPPage) -> str | None:
+        return "DataDome" if await datadome.locate(page) is not None else None
+
+    async def hold(page: CDPPage) -> str | None:
+        return "PerimeterX" if await perimeterx.measure(page) is not None else None
+
+    async def checkbox(page: CDPPage) -> str | None:
+        return "Cloudflare" if await turnstile.locate(page) is not None else None
+
+    async def unticked(page: CDPPage) -> str | None:
+        widget = await recaptcha.locate(page)
+        if widget is None:
+            return None
+        unticked = widget.box is not None and not widget.checked
+        return widget.provider if widget.challenged or unticked else None
+
+    return (
+        ("solve_datadome", datadome.Slider, slider, True),
+        ("solve_perimeterx", perimeterx.Hold, hold, True),
+        ("solve_cloudflare", turnstile.Checkbox, checkbox, False),
+        ("solve_recaptcha", recaptcha.Tick, unticked, False),
+    )
+
+
+async def _clear_one(
+    page: CDPPage,
+    kind: Callable[[CDPPage], _Solver],
+    pending: _Pending,
+    solving: Mapping[str, bool],
+) -> bool:
+    """Step ``kind`` on ``page`` while ``pending`` finds it; False when nothing was there.
+
+    A lookup also finds nothing while frames are being replaced, so it counts
+    as clear only after two in a row.
+    """
+    provider = await pending(page)
+    if provider is None:
+        return False
+    solver = kind(page)
+    absent = 0
+    while time.monotonic() < solver.deadline:
+        if not absent:
+            await solver.step()
+        await asyncio.sleep(_CLEAR_POLL_S)
+        absent = absent + 1 if await pending(page) is None else 0
+        if absent == 2:
+            return True
+    raise Detection(provider, "challenge").error(solving)
+
+
+def _solved() -> WebSkrapError:
+    msg = "a challenge covered the page and is gone; the request it refused was not replayed"
+    return WebSkrapError(msg, code=ErrorCode.CHALLENGE_SOLVED)

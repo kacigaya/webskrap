@@ -119,6 +119,17 @@ hard block instead. No cookie or token is read, copied or injected, no outside
 solving service is used, and DataDome's audio and image puzzles are never
 touched.
 
+Challenges can also be drawn over a page that already loaded, after a
+single-page app's background request is refused. `browser_interact` takes the
+`solve_*` flags for this. With `solve_datadome` or `solve_perimeterx` it clears
+DataDome's slider or HUMAN's Press & Hold before acting and again when the click
+point is covered. After such a solve it does not perform the action and returns
+`challenge_solved`, because the refused request is not replayed: repeat the
+action that triggered it, then this one. With `solve_cloudflare` or
+`solve_recaptcha` it ticks a drawn checkbox, and the action runs. Python callers
+use `session.solve_challenges(page)` at their own points; it returns `True` when
+it solved a slider or Press & Hold.
+
 `solve_perimeterx=True` (CLI `--solve-perimeterx`) handles the Press & Hold
 challenge of HUMAN Security (formerly PerimeterX). It is off by default;
 without it the challenge page fails fast with `blocked`. With it, WebSkrap
@@ -317,6 +328,7 @@ or a live desktop stream. Headless rendering needs no Xvfb.
 | `path_rejected` | Paths are relative to a confined root. |
 | `private_network` | A redirect or script navigation reached a private or local address, so the page was not returned. Use a public URL. The operator can set `WEBSKRAP_ALLOW_PRIVATE_NET=1` on the server. |
 | `blocked` | A challenge or block page loaded. Follow the hint: `virtual_display=True`, another exit IP, or a persistent `user_data_dir`. For Cloudflare's checkbox, `solve_cloudflare=True`; for DataDome's slider, `solve_datadome=True`; for HUMAN's Press & Hold, `solve_perimeterx=True`; for a reCAPTCHA or hCaptcha checkbox, `solve_recaptcha=True`. If the hint says the flag was on and did not clear it, do not retry with it. |
+| `challenge_solved` | A DataDome slider or HUMAN Press & Hold covered the page and was solved, so the action was not performed. The refused request was not replayed: repeat the action that triggered it, then this one. |
 | `usage` | Re-read the argument's documented values. |
 
 ## Limits

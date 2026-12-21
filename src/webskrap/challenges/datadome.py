@@ -16,6 +16,11 @@ slow, faster, slowest rhythm. A drag that does not clear the page is
 repeated after :data:`SLIDE_INTERVAL_S`, at most :data:`MAX_SLIDES` times,
 all within :data:`TIMEOUT_S` of the first sighting.
 
+The slider can also appear after the page loaded: a single-page app's
+background request is refused and DataDome draws the slider over the page.
+:func:`webskrap.challenges.guarded` clears it before an action and again
+when the action's click point is covered.
+
 Only the slider is handled. DataDome still scores the browser, the exit IP
 and the gesture; a hard block (``t=bv``) has no slider and stays blocked.
 No cookie or token is read, copied or injected, no outside solving service is

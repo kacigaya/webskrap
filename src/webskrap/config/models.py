@@ -222,9 +222,18 @@ class SessionConfig(BaseModel):
     # misses most of them. This is the per-fetch cost on pages without a
     # notice; set 0 for a single immediate check.
     decline_cookies_timeout_ms: float = Field(default=2_000, ge=0)
+    # Ticks a drawn Turnstile checkbox before human_click/human_type and in
+    # solve_challenges; the action then runs.
     solve_cloudflare: bool = False
+    # Drags DataDome's slider on the page, and also a slider drawn over a page that
+    # already loaded, checked before human_click/human_type and by solve_challenges.
+    # After such a solve the action is skipped with challenge_solved: the refused
+    # request is not replayed, so the caller repeats the action that triggered it.
     solve_datadome: bool = False
+    # Holds HUMAN's Press & Hold, also one drawn over a loaded page, as solve_datadome does.
     solve_perimeterx: bool = False
+    # Ticks a drawn reCAPTCHA or hCaptcha checkbox before human_click/human_type and
+    # in solve_challenges; the action then runs. An image challenge raises blocked.
     solve_recaptcha: bool = False
     private_net_guard: bool = Field(
         default=False,

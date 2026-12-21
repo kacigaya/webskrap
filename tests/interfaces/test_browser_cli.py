@@ -15,7 +15,7 @@ from typer.testing import CliRunner
 
 from webskrap.browser import actions, browser_session
 from webskrap.errors import EXIT_CODES, RECOVERY_HINTS, ErrorCode, WebSkrapError
-from webskrap.interfaces import cli
+from webskrap.interfaces import browser_cli, cli
 
 runner = CliRunner()
 
@@ -94,6 +94,39 @@ def test_goto_passes_solve_cloudflare(tmp_path: Path, monkeypatch: pytest.Monkey
             "solve_cloudflare": True,
             "solve_datadome": True,
             "solve_perimeterx": True,
+            "solve_recaptcha": True,
+        }
+    ]
+
+
+def test_element_command_passes_the_solve_flags_to_guarded(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    calls: list[dict[str, bool]] = []
+
+    async def run_page_action(_session: str, action: Any, **_: Any) -> Any:
+        return await action(object())
+
+    async def guarded(_page: Any, _act: Any, solving: dict[str, bool]) -> None:
+        calls.append(solving)
+
+    async def page_state(_page: Any) -> dict[str, Any]:
+        return {"url": "u", "title": "t"}
+
+    monkeypatch.setattr(browser_session, "run_page_action", run_page_action)
+    monkeypatch.setattr(browser_cli, "guarded", guarded)
+    monkeypatch.setattr(actions, "page_state", page_state)
+    result = runner.invoke(
+        cli.app,
+        ["browser", "click", "e1", "--solve-recaptcha", "--format", "json"],
+        env=_env(tmp_path),
+    )
+    assert result.exit_code == 0, result.output
+    assert calls == [
+        {
+            "solve_cloudflare": False,
+            "solve_datadome": False,
+            "solve_perimeterx": False,
             "solve_recaptcha": True,
         }
     ]

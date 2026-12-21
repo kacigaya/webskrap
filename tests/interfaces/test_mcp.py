@@ -318,6 +318,32 @@ def test_browser_solve_captcha_runs_the_session_action(monkeypatch: Any) -> None
     assert calls == [("form", 30_000)]
 
 
+def test_browser_interact_passes_the_solve_flags_to_guarded(monkeypatch: Any) -> None:
+    seen: list[dict[str, bool]] = []
+
+    async def browser_action(session: str, run: Any, timeout_ms: float) -> dict[str, Any]:
+        return await run("page")
+
+    async def guarded(page: Any, act: Any, solving: dict[str, bool]) -> None:
+        seen.append(solving)
+
+    async def page_state(page: Any) -> dict[str, Any]:
+        return {"url": "u", "title": "t"}
+
+    monkeypatch.setattr(mcp_browser, "_browser_action", browser_action)
+    monkeypatch.setattr(mcp_browser, "guarded", guarded)
+    monkeypatch.setattr(mcp_browser.actions, "page_state", page_state)
+    asyncio.run(mcp_server.browser_interact("click", "e1", solve_datadome=True))
+    assert seen == [
+        {
+            "solve_cloudflare": False,
+            "solve_datadome": True,
+            "solve_perimeterx": False,
+            "solve_recaptcha": False,
+        }
+    ]
+
+
 def test_browser_interact_rejects_unknown_action() -> None:
     with pytest.raises(WebSkrapError, match="unknown action"):
         asyncio.run(mcp_server.browser_interact("explode", "e1"))
