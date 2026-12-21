@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 from collections.abc import AsyncIterator
-from contextlib import AsyncExitStack, asynccontextmanager, suppress
+from contextlib import AsyncExitStack, asynccontextmanager
 from dataclasses import dataclass
 from uuid import uuid4
 
@@ -16,6 +17,8 @@ from webskrap.config.profile import BrowserProfile
 from webskrap.errors import ErrorCode, WebSkrapError
 from webskrap.scraping.client import WebSkrapClient
 from webskrap.scraping.session import WebSkrapSession
+
+logger = logging.getLogger("webskrap.fetch")
 
 MAX_FETCH_CONCURRENCY = 8
 MAX_FETCH_SESSIONS = 8
@@ -251,9 +254,11 @@ class FetchRuntime:
                             pools is self._transient
                             and POOL_IDLE_S > 0
                             and not (entry.closing or self._closed)
+                            and name in self.client._sessions
                         )
+                        # Kept: it replaces the other idle browsers. Else only it goes.
                         for other, pool in list(pools.items()):
-                            if pool.active == 0 and not (keep and pool is entry):
+                            if pool.active == 0 and (pool is not entry if keep else pool is entry):
                                 if pool.expiry is not None:
                                     pool.expiry.cancel()
                                 del pools[other]
@@ -287,8 +292,12 @@ class FetchRuntime:
             if pool is None or pool.active:
                 return
             del self._transient[name]
-        with CancelScope(shield=True), suppress(WebSkrapError):
-            await self.client.close_session(name)
+        with CancelScope(shield=True):
+            try:
+                await self.client.close_session(name)
+            except Exception:
+                # Nobody awaits this timer task, so its error is only logged.
+                logger.exception("could not close idle fetch browser %s", name)
 
     async def close_session(self, name: str) -> bool:
         """Close an idle fetch session; refuse to interrupt active callers."""

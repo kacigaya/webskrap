@@ -118,6 +118,48 @@ async def test_dead_warm_browser_is_replaced_and_shutdown_closes_the_warm_one(
     second.browser.close.assert_awaited_once()
 
 
+async def test_failed_launch_keeps_the_warm_browser_and_no_empty_pool(runtime, monkeypatch) -> None:
+    monkeypatch.setattr(module, "POOL_IDLE_S", 60)
+    profile = get_profile(None)
+    async with runtime.use(None, SessionConfig(), profile) as warm:
+        pass
+    launch = runtime.client._create_session
+
+    async def failing(name, config, profile):
+        if config.channel == "chrome":
+            raise WebSkrapError("launch failed")
+        return await launch(name, config, profile)
+
+    monkeypatch.setattr(runtime.client, "_create_session", failing)
+    with pytest.raises(WebSkrapError, match="launch failed"):
+        async with runtime.use(None, SessionConfig(channel="chrome"), profile):
+            pass
+    warm.browser.close.assert_not_awaited()
+    assert len(runtime._transient) == 1
+    await runtime.close()
+
+
+async def test_idle_close_errors_are_logged_and_other_pools_never_fail_a_fetch(
+    runtime, monkeypatch, caplog
+) -> None:
+    monkeypatch.setattr(module, "POOL_IDLE_S", 60)
+    profile = get_profile(None)
+    async with runtime.use(None, SessionConfig(), profile) as warm:
+        pass
+    warm.browser.close.side_effect = RuntimeError("close failed")
+    async with runtime.use(None, SessionConfig(channel="chrome"), profile) as other:
+        pass
+    warm.browser.close.assert_awaited_once()
+    other.browser.close.assert_not_awaited()
+    other.browser.close.side_effect = RuntimeError("close failed")
+    (name,) = runtime._transient
+    runtime._expire(name)
+    await asyncio.gather(*runtime._expiring)
+    assert "could not close idle fetch browser" in caplog.text
+    assert runtime._transient == {}
+    await runtime.close()
+
+
 async def test_named_pool_never_reuses_unnamed_or_incompatible_sessions(runtime, tmp_path) -> None:
     config = SessionConfig()
     profile = get_profile(None)
