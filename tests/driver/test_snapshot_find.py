@@ -202,7 +202,8 @@ async def test_read_only_schema_and_no_accessibility_domain(routed_page, monkeyp
 
     monkeypatch.setattr(page, "send", send)
     await mcp_server.browser_find(text="Action")
-    assert methods.count("DOM.describeNode") == 2
+    assert "DOM.describeNode" not in methods
+    assert "Runtime.getProperties" not in methods
     assert not any(method.startswith("Accessibility.") for method in methods)
     assert "Runtime.enable" not in methods
     assert "Runtime.releaseObjectGroup" in methods
@@ -348,3 +349,14 @@ async def test_find_strips_only_structural_refs(tree, phrase):
     assert count == 1
     assert selected == tree
     assert (await cdp_snapshot.matching_snapshot(tree, re.compile("e12"), 20))[1] == 0
+
+
+@pytest.mark.browser
+async def test_caller_scripts_cannot_change_internal_snapshots(page):
+    await set_page_content(page, "<main><a href='/x'>Link</a><button>Go</button></main>")
+    before = await cdp_snapshot.snapshot(page)
+    await page.evaluate(
+        "() => { Element.prototype.getAttribute = () => 'patched';"
+        " document.querySelectorAll = () => []; }"
+    )
+    assert await cdp_snapshot.snapshot(page) == before

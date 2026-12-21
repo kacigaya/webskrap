@@ -12,7 +12,6 @@ from collections.abc import Callable, Iterable, Mapping
 from functools import partial
 from itertools import count
 from typing import Any
-from uuid import uuid4
 
 from webskrap.driver.transport import Transport as Transport
 from webskrap.errors import ErrorCode, WebSkrapError
@@ -66,6 +65,11 @@ class CDPConnection:
         self.on_disconnect: Callable[[], WebSkrapError] | None = None
         #: Reply timeout for commands sent without ``timeout_s``.
         self.default_timeout_s: float = 30.0
+
+    @property
+    def closed(self) -> bool:
+        """True once the transport is gone and every command fails."""
+        return self._closed_error is not None
 
     def start(self) -> None:
         """Start the background reader. Idempotent."""
@@ -285,7 +289,8 @@ class CDPPage:
             return
         await self.send("Page.enable")
         await self.send("Page.setLifecycleEventsEnabled", {"enabled": True})
-        await self.send("Network.enable")
+        buffers = {"maxTotalBufferSize": 0, "maxResourceBufferSize": 0, "maxPostDataSize": 0}
+        await self.send("Network.enable", buffers)
         self._events_enabled = True
 
     async def goto(self, url: str, *, wait_until: str, timeout_s: float) -> dict[str, Any]:
@@ -419,16 +424,20 @@ class CDPPage:
         """Start recording ``methods`` events from this page."""
         return EventRecorder(self.connection, methods, session_id=self.session_id)
 
-    async def isolated_world(self) -> int:
-        """Create a fresh isolated world in the main frame and return its context id.
+    async def isolated_world(self, name: str = "isolated") -> int:
+        """Return the context id of the isolated world ``name`` in the main frame.
 
         It shares the DOM with the page but not its JavaScript globals, and
-        needs no ``Runtime.enable``. A navigation destroys it. Repeated
-        lookups should use :meth:`shared_world` instead.
+        needs no ``Runtime.enable``. A navigation destroys it. Chromium returns
+        the document's existing world for a name it has seen, and keeps every
+        world until the frame goes away, so names are fixed. Globals a script
+        leaves behind last until the next navigation. Internal scripts use
+        this world; :meth:`evaluate` uses :meth:`shared_world`, so a caller's
+        script cannot change theirs. Repeated lookups should use
+        :meth:`shared_world`, which skips the round trip.
         """
         world = await self.send(
-            "Page.createIsolatedWorld",
-            {"frameId": self.target_id, "worldName": f"w{uuid4().hex[:8]}"},
+            "Page.createIsolatedWorld", {"frameId": self.target_id, "worldName": name}
         )
         return int(world["executionContextId"])
 
@@ -440,7 +449,7 @@ class CDPPage:
         Chromium reports the context gone, and the next call makes a new one.
         """
         if self._shared_world is None:
-            self._shared_world = await self.isolated_world()
+            self._shared_world = await self.isolated_world("shared")
         return self._shared_world
 
     def forget_world(self) -> None:

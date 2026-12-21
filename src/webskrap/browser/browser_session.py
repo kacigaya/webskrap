@@ -783,7 +783,7 @@ def close_session(name: str, *, delete_data: bool | None = None) -> dict[str, An
             delete_data = not (directory / KEEP_DATA_MARKER).exists()
         state = read_state(directory)
         if state is not None and session_running(directory, state):
-            _terminate(directory, state)
+            _terminate(directory, state, delete_data)
         try:
             if state is not None:
                 _stop_display(state)
@@ -816,9 +816,14 @@ def _remove_profile(directory: Path) -> bool:
     return False
 
 
-def _terminate(directory: Path, state: dict[str, Any]) -> None:
+def _terminate(directory: Path, state: dict[str, Any], force: bool = False) -> None:
+    """Stop the session's browser; ``force`` skips the graceful request.
+
+    A profile that is deleted next has nothing to flush, so its browser is
+    killed at once instead of being given time to shut down.
+    """
     pid = state["pid"]
-    kill_browser(pid, force=False)
+    kill_browser(pid, force=force)
     deadline = time.monotonic() + CLOSE_TIMEOUT_S
     while time.monotonic() < deadline:
         # The full state keeps the recycled-PID check active while polling.

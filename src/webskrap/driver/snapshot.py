@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import asyncio
 import json
 import re
 from uuid import uuid4
@@ -12,9 +11,7 @@ from webskrap.driver.cdp import CDPError, CDPPage
 from webskrap.driver.cdp_dom import (
     _STATE_FUNCTION,
     Frame,
-    _evaluate,
     _find,
-    _indexed,
     _locate,
     _object_group,
     _stale,
@@ -263,6 +260,13 @@ _SNAPSHOT_SCRIPT = r"""({depth: maxDepth, boxes, offsetX, offsetY, refToken}, sc
 }"""
 
 
+_WITH_NODE_IDS = {
+    "serialization": "deep",
+    "maxDepth": 1,
+    "additionalParameters": {"maxNodeDepth": 0, "includeShadowTree": "none"},
+}
+
+
 async def snapshot(
     page: CDPPage,
     *,
@@ -365,10 +369,10 @@ async def _frame_snapshot(
     """Walk one frame; return its lines and each listed node's ref.
 
     One isolated-world evaluation builds the text and returns the listed
-    elements as remote objects; ``DOM.describeNode`` maps each to its backend
-    node id. The refs are keyed by session and backend node id, the way
-    :attr:`Frame.owner` names an ``<iframe>`` element. The objects are
-    released afterwards.
+    elements. Its deep-serialized reply carries each element's backend node
+    id, so no element needs a round trip of its own. The refs are keyed by
+    session and backend node id, the way :attr:`Frame.owner` names an
+    ``<iframe>`` element. The result object is released afterwards.
     """
     page = frame.page
     world = await page.isolated_world()
@@ -398,28 +402,33 @@ async def _frame_snapshot(
                     + ")(options, this); }",
                     "arguments": [{"value": options}],
                     "objectGroup": group,
+                    "serializationOptions": _WITH_NODE_IDS,
                 },
             )
         else:
-            expression = f"({_SNAPSHOT_SCRIPT})({json.dumps(options)})"
-            result = await _evaluate(page, expression, world, group)
+            result = await page.send(
+                "Runtime.evaluate",
+                {
+                    "expression": f"({_SNAPSHOT_SCRIPT})({json.dumps(options)})",
+                    "contextId": world,
+                    "objectGroup": group,
+                    "serializationOptions": _WITH_NODE_IDS,
+                },
+            )
         if "exceptionDetails" in result:
             raise CDPError("snapshot script failed")
-        by_index = await _indexed(page, result["result"]["objectId"])
-        text = str(by_index[0]["value"])
+        serialized = result["result"].get("deepSerializedValue")
+        if serialized is None:
+            raise CDPError("snapshot needs Chromium's deep serialization")
+        items = serialized["value"]
+        text = str(items[0]["value"])
         if pattern is not None:
             text, _ = await matching_snapshot(text, pattern, len(text), keep_frames=True)
         indexes = sorted({int(index) for index in placeholder.findall(text)})
-        nodes = await asyncio.gather(
-            *(
-                page.send("DOM.describeNode", {"objectId": by_index[index + 1]["objectId"]})
-                for index in indexes
-            )
-        )
     refs: dict[tuple[str, int], str] = {}
     replacements: dict[str, str] = {}
-    for index, node in zip(indexes, nodes, strict=True):
-        backend_id = int(node["node"]["backendNodeId"])
+    for index in indexes:
+        backend_id = int(items[index + 1]["value"]["backendNodeId"])
         ref = f"{prefix}e{backend_id}"
         refs[(page.session_id, backend_id)] = ref
         replacements[str(index)] = ref

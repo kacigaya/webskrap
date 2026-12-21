@@ -149,9 +149,9 @@ class Element:
         while stack:
             element = stack.pop()
             yield element
-            stack.extend(
-                child for child in reversed(element.children) if isinstance(child, Element)
-            )
+            for child in reversed(element.children):
+                if isinstance(child, Element):
+                    stack.append(child)
 
     def css(self, selector: str) -> list[Element]:
         """Return descendants that match ``selector``, in document order.
@@ -170,9 +170,12 @@ class Element:
         return next(self._select(selector), None)
 
     def _select(self, selector: str) -> Iterator[Element]:
-        matchers = [_Matcher(chain) for chain in _parse_selector(selector)]
+        tests = [
+            chain[0][1].matches if len(chain) == 1 else _Matcher(chain).matches
+            for chain in _parse_selector(selector)
+        ]
         for element in self.iter():
-            if any(matcher.matches(element) for matcher in matchers):
+            if any(test(element) for test in tests):
                 yield element
 
 

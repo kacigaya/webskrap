@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import AsyncIterator
+import logging
+from collections.abc import AsyncIterator, Awaitable
 from contextlib import AsyncExitStack, asynccontextmanager
 from dataclasses import dataclass
+from typing import Any, TypeVar
 from uuid import uuid4
 
 from anyio import CancelScope
@@ -17,8 +19,12 @@ from webskrap.errors import ErrorCode, WebSkrapError
 from webskrap.scraping.client import WebSkrapClient
 from webskrap.scraping.session import WebSkrapSession
 
+logger = logging.getLogger("webskrap.fetch")
+T = TypeVar("T")
+
 MAX_FETCH_CONCURRENCY = 8
 MAX_FETCH_SESSIONS = 8
+POOL_IDLE_S = 30.0
 _PER_CALL = {
     "navigation_timeout_ms",
     "decline_cookies",
@@ -35,6 +41,7 @@ class _Pool:
     profile: BrowserProfile
     active: int = 0
     closing: bool = False
+    expiry: asyncio.TimerHandle | None = None
 
 
 @dataclass
@@ -73,7 +80,10 @@ class FetchRuntime:
     """Share Chromium across compatible fetches, with a separate context per name.
 
     Only named sessions share a browser context and persist after their last
-    fetch. At most eight fetches run and eight named sessions stay open.
+    fetch. At most eight fetches run and eight named sessions stay open. The
+    browser of the last unnamed fetch stays open for :data:`POOL_IDLE_S`, so
+    the next compatible unnamed fetch skips the launch; it still gets a fresh
+    context. Only one idle browser is kept.
     """
 
     def __init__(self) -> None:
@@ -84,6 +94,7 @@ class FetchRuntime:
         self._entries: dict[str, _NamedEntry] = {}
         self._named: dict[str, _Pool] = {}
         self._transient: dict[str, _Pool] = {}
+        self._cleanup: set[asyncio.Future[Any]] = set()
         self._closed = False
 
     def _ensure_open(self) -> None:
@@ -178,7 +189,11 @@ class FetchRuntime:
         async with self._lock:
             self._ensure_open()
             for candidate, entry in pools.items():
-                if not entry.closing and _same_options(entry, config, profile):
+                if (
+                    not entry.closing
+                    and _same_options(entry, config, profile)
+                    and self._alive(candidate)
+                ):
                     name = candidate
                     break
             else:
@@ -186,6 +201,9 @@ class FetchRuntime:
                 entry = _Pool(config.model_copy(deep=True), profile.model_copy(deep=True))
                 pools[name] = entry
             entry.active += 1
+            if entry.expiry is not None:
+                entry.expiry.cancel()
+                entry.expiry = None
 
         try:
             owner = await self.client.session(name, config=entry.config, profile=entry.profile)
@@ -230,13 +248,69 @@ class FetchRuntime:
                         raise
         finally:
             with CancelScope(shield=True):
+                retired: list[str] = []
                 async with self._lock:
                     entry.active -= 1
-                    idle = entry.active == 0
-                    if idle:
-                        pools.pop(name)
-                if idle:
-                    await self.client.close_session(name)
+                    if entry.active == 0:
+                        keep = (
+                            pools is self._transient
+                            and POOL_IDLE_S > 0
+                            and not (entry.closing or self._closed)
+                            and name in self.client._sessions
+                        )
+                        # Kept: it replaces the other idle browsers. Else only it goes.
+                        for other, pool in list(pools.items()):
+                            if pool.active == 0 and (pool is not entry if keep else pool is entry):
+                                if pool.expiry is not None:
+                                    pool.expiry.cancel()
+                                del pools[other]
+                                retired.append(other)
+                        if keep:
+                            if (guard := self.client._sessions[name].guard) is not None:
+                                guard.forget()
+                            entry.expiry = asyncio.get_running_loop().call_later(
+                                POOL_IDLE_S, self._expire, name
+                            )
+                # A task of its own: a caller's cancellation must not stop a browser's close.
+                closing = self._track(
+                    asyncio.gather(
+                        *(self.client.close_session(other) for other in retired),
+                        return_exceptions=True,
+                    )
+                )
+                closed = await asyncio.shield(closing)
+                # Another idle pool's close error is not this fetch's failure.
+                for other, result in zip(retired, closed, strict=True):
+                    if other == name and isinstance(result, BaseException):
+                        raise result
+
+    def _alive(self, name: str) -> bool:
+        """False when the pool's browser is known to have gone away."""
+        session = self.client._sessions.get(name)
+        return session is None or not session.browser.connection.closed
+
+    def _track(self, work: Awaitable[T]) -> asyncio.Future[T]:
+        """Run ``work`` as a task that :meth:`close` waits for."""
+        task = asyncio.ensure_future(work)
+        self._cleanup.add(task)
+        task.add_done_callback(self._cleanup.discard)
+        return task
+
+    def _expire(self, name: str) -> None:
+        self._track(self._close_idle(name))
+
+    async def _close_idle(self, name: str) -> None:
+        async with self._lock:
+            pool = self._transient.get(name)
+            if pool is None or pool.active:
+                return
+            del self._transient[name]
+        with CancelScope(shield=True):
+            try:
+                await self.client.close_session(name)
+            except Exception:
+                # Nobody awaits this timer task, so its error is only logged.
+                logger.exception("could not close idle fetch browser %s", name)
 
     async def close_session(self, name: str) -> bool:
         """Close an idle fetch session; refuse to interrupt active callers."""
@@ -278,9 +352,13 @@ class FetchRuntime:
         with CancelScope(shield=True):
             try:
                 async with self._lock:
+                    for pool in self._transient.values():
+                        if pool.expiry is not None:
+                            pool.expiry.cancel()
                     closing = [
                         self._start_close(name, entry) for name, entry in self._entries.items()
                     ]
+                await asyncio.gather(*self._cleanup, return_exceptions=True)
                 results = await asyncio.gather(*closing, return_exceptions=True)
                 if error := next(
                     (result for result in results if isinstance(result, BaseException)), None

@@ -3,8 +3,11 @@
 from __future__ import annotations
 
 import asyncio
+import os
+import sys
 import tempfile
 import threading
+import time
 from collections.abc import Iterator
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -176,10 +179,10 @@ async def test_evaluate_keeps_one_world_per_document(server: str, sandbox_suppor
         created = 0
         create_world = page.isolated_world
 
-        async def counted_world() -> int:
+        async def counted_world(name: str = "isolated") -> int:
             nonlocal created
             created += 1
-            return await create_world()
+            return await create_world(name)
 
         page.isolated_world = counted_world  # type: ignore[method-assign]
         for path in ("/csp", "/image-page"):
@@ -212,6 +215,44 @@ async def test_port_transport_attaches_over_websocket(server: str, sandbox_suppo
     finally:
         await browser.close()
     assert browser.process.poll() is not None  # the browser process exited
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="the debugging pipe is POSIX only")
+@pytest.mark.parametrize("kept", [None, "user_data_dir", "launch_arg"])
+async def test_close_kills_a_throwaway_browser_and_asks_a_persistent_one(
+    sandbox_supported: bool, tmp_path: Path, kept: str | None
+) -> None:
+    profile = tmp_path / "profile" if kept else None
+    args = [] if sandbox_supported else ["--no-sandbox"]
+    if kept == "launch_arg":
+        args.append(f"--user-data-dir={profile}")
+    browser = await launch(
+        find_executable("chromium"),
+        args=args,
+        user_data_dir=profile if kept == "user_data_dir" else None,
+    )
+    sent: list[str] = []
+    send = browser.connection.send
+
+    async def recording(method: str, *rest: Any, **options: Any) -> Any:
+        sent.append(method)
+        return await send(method, *rest, **options)
+
+    browser.connection.send = recording  # type: ignore[method-assign]
+    await browser.close()
+    assert ("Browser.close" in sent) is (kept is not None)
+    assert not browser.temp_dir.exists()
+    if profile is not None:
+        assert (profile / "Local State").is_file()
+        return
+    deadline = time.monotonic() + 5
+    while time.monotonic() < deadline:
+        try:
+            os.killpg(browser.pid, 0)
+        except ProcessLookupError:
+            return
+        await asyncio.sleep(0.02)
+    pytest.fail("the browser's process group is still alive")
 
 
 async def test_relative_profile_is_used_by_the_browser(

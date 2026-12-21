@@ -9,6 +9,30 @@ history, so they summarize each release rather than list every change.
 
 ## [Unreleased]
 
+### Changed
+
+- The last unnamed MCP fetch keeps its headless browser open for 30 seconds,
+  so the next matching fetch skips the launch. Each fetch still gets its own
+  cookies and storage. Only one idle browser is kept.
+- `browser_snapshot` and `browser_find` read element refs from one browser
+  reply instead of one request per element. A snapshot of 600 elements sends
+  5 commands instead of 606.
+- A throwaway browser, or a browser session whose profile is deleted, is
+  stopped at once on close instead of after its own shutdown.
+- Markdown conversion finds the main content in one pass instead of four
+  document-wide selector scans.
+- `CDPPage.evaluate()` and browser commands reuse one isolated world per
+  document, separate from the world internal scripts use. A global that a
+  script sets there stays until the next navigation.
+- Pages no longer keep response bodies for DevTools, so a raw
+  `Network.getResponseBody` call on a WebSkrap page fails.
+
+### Fixed
+
+- Each browser command left an isolated script world in the page until the
+  next navigation, about 180 kB each. WebSkrap now reuses one world.
+- Chromium no longer keeps a copy of every response body for DevTools.
+
 ## [4.5.0] - 2026-12-16
 
 ### Fixed

@@ -302,7 +302,12 @@ class WebSkrapSession:
                         status=status,
                         solving=solving,
                     )
-                await raise_for_challenge(page, headers, status, deadline=deadline, solving=solving)
+                if ready_selector is not None or _override(
+                    decline_cookies, self.config.decline_cookies
+                ):
+                    await raise_for_challenge(
+                        page, headers, status, deadline=deadline, solving=solving
+                    )
                 state = await page.evaluate(
                     _EXTRACT_SCRIPT,
                     {
