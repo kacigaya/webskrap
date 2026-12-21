@@ -107,6 +107,15 @@ def _wait_until(condition: Callable[[], bool], timeout: float = 10.0) -> bool:
     return condition()
 
 
+def _fake_xvfb(name: Path, script: str, auth: Path) -> subprocess.Popen[bytes]:
+    # Python started through a symlink does not keep that argv[0] on every build; bash sets it.
+    return subprocess.Popen(  # noqa: S603
+        ["bash", "-c", 'exec -a "$0" bash -c "$1" -auth "$2"', str(name), script, str(auth)],  # noqa: S607
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+    )
+
+
 def _status_mask(pid: int, field: str) -> int:
     for line in Path(f"/proc/{pid}/status").read_text().splitlines():
         if line.startswith(f"{field}:"):
@@ -409,18 +418,14 @@ def test_stop_detached_ignores_a_process_whose_auth_path_only_extends_the_direct
     directory = tmp_path / f"{DIRECTORY_PREFIX}abc"
     directory.mkdir()
     longer_dir = tmp_path / f"{DIRECTORY_PREFIX}abcd"
-    fake_xvfb = tmp_path / "Xvfb"
-    fake_xvfb.symlink_to(sys.executable)
-    decoy = subprocess.Popen(  # noqa: S603
-        [
-            str(fake_xvfb),
-            "-c",
-            "import time; time.sleep(60)",
-            "-auth",
-            str(longer_dir / "Xauthority"),
-        ]
+    decoy = _fake_xvfb(
+        tmp_path / "Xvfb",
+        "echo ok; while :; do read -r -t 1 _ || :; done",
+        longer_dir / "Xauthority",
     )
     try:
+        assert decoy.stdout is not None
+        assert decoy.stdout.readline() == b"ok\n"
         display.stop_detached(decoy.pid, directory)
         assert decoy.poll() is None
     finally:
@@ -440,19 +445,11 @@ def test_stop_detached_waits_for_a_killed_display_to_release_its_lock(
     directory.mkdir()
     lock = directory / LOCK_FILE
     lock.touch()
-    fake_xvfb = tmp_path / "Xvfb"
-    fake_xvfb.symlink_to(sys.executable)
     script = (
-        "import fcntl, os, signal, time; "
-        "signal.signal(signal.SIGTERM, signal.SIG_IGN); "
-        f"fd = os.open({str(lock)!r}, os.O_RDWR); "
-        "fcntl.flock(fd, fcntl.LOCK_EX); "
-        "print('ok', flush=True); time.sleep(60)"
+        f'trap "" TERM; exec 9<>"${{1%/*}}/{LOCK_FILE}"; flock 9; echo ok; '
+        "while :; do read -r -t 1 _ || :; done"
     )
-    holder = subprocess.Popen(  # noqa: S603
-        [str(fake_xvfb), "-c", script, "-auth", str(directory / "Xauthority")],
-        stdout=subprocess.PIPE,
-    )
+    holder = _fake_xvfb(tmp_path / "Xvfb", script, directory / "Xauthority")
     try:
         assert holder.stdout is not None
         assert holder.stdout.readline() == b"ok\n"

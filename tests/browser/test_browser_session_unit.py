@@ -1471,18 +1471,22 @@ def test_stop_detached_does_not_wait_on_its_own_zombie(tmp_path: Path) -> None:
     # stopped display is this process's child and lingers as a zombie.
     owned = tmp_path / f"{display.DIRECTORY_PREFIX}child"
     owned.mkdir()
-    fake_xvfb = tmp_path / "Xvfb"
-    fake_xvfb.symlink_to(sys.executable)
+    # Python started through a symlink does not keep that argv[0] on every build; bash sets it.
     child = subprocess.Popen(  # noqa: S603
-        [
-            str(fake_xvfb),
+        [  # noqa: S607
+            "bash",
             "-c",
-            "import time; time.sleep(60)",
-            "-auth",
+            'exec -a "$0" bash -c "$1" -auth "$2"',
+            str(tmp_path / "Xvfb"),
+            "echo ok; while :; do read -r -t 1 _ || :; done",
             str(owned / "Xauthority"),
-        ]
+        ],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
     )
     try:
+        assert child.stdout is not None
+        assert child.stdout.readline() == b"ok\n"
         assert display._xvfb._is_display(child.pid, owned)
         started = time.monotonic()
         display.stop_detached(child.pid, owned)
