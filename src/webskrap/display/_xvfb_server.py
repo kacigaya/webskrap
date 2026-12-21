@@ -170,15 +170,21 @@ def terminate(process: subprocess.Popen[bytes]) -> bool:
 
 
 def lock_held(path: Path) -> bool:
-    """True while some process holds an flock on path. False if the file is missing."""
+    """True while some process holds an flock on path, or the file cannot be opened.
+
+    False only if the file is missing. An unreadable lock may belong to a live
+    display, so the caller must keep its directory.
+    """
     if sys.platform == "win32":
         return False
     import fcntl  # noqa: PLC0415 - Unix only, checked above
 
     try:
         fd = os.open(path, os.O_RDWR | os.O_NOFOLLOW | os.O_CLOEXEC)
-    except OSError:
+    except FileNotFoundError:
         return False
+    except OSError:
+        return True
     try:
         try:
             fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)

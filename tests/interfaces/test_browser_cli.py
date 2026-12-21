@@ -14,7 +14,7 @@ from typer import rich_utils
 from typer.testing import CliRunner
 
 from webskrap.browser import actions, browser_session
-from webskrap.errors import EXIT_CODES, RECOVERY_HINTS, ErrorCode
+from webskrap.errors import EXIT_CODES, RECOVERY_HINTS, ErrorCode, WebSkrapError
 from webskrap.interfaces import cli
 
 runner = CliRunner()
@@ -282,6 +282,32 @@ def test_close_human_output_names_each_session(tmp_path: Path) -> None:
     assert result.exit_code == 0, result.output
     assert "closed" in result.output
     assert "default" in result.output
+
+
+def test_close_all_attempts_every_session_and_reports_each_failure(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    closed: list[str] = []
+
+    def fake_close(name: str, *, delete_data: bool | None = None) -> dict[str, Any]:
+        if name == "first":
+            raise WebSkrapError("display stuck", code=ErrorCode.BROWSER_LAUNCH)
+        closed.append(name)
+        return {"session": name, "deleted_data": False}
+
+    monkeypatch.setattr(browser_session, "list_session_names", lambda: ["first", "second"])
+    monkeypatch.setattr(browser_session, "close_session", fake_close)
+
+    result = runner.invoke(
+        cli.app, ["browser", "close", "--all", "--format", "json"], env=_env(tmp_path)
+    )
+
+    assert closed == ["second"]
+    assert result.exit_code == EXIT_CODES[ErrorCode.BROWSER_LAUNCH], result.output
+    payload = json.loads(result.output)
+    assert (
+        payload["error"] == "could not close 1 of 2 sessions: first: display stuck (closed: second)"
+    )
 
 
 @pytest.mark.parametrize(

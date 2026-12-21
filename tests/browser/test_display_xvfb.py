@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import contextlib
-import fcntl
 import os
 import shutil
 import signal
@@ -45,6 +44,17 @@ async def main() -> None:
 asyncio.run(main())
 """
 
+_DETACHED_OPENER = """
+import asyncio
+from webskrap.display import VirtualDisplay
+
+async def main() -> None:
+    virtual = await VirtualDisplay.start(640, 480, detached=True)
+    print(virtual.pid, virtual.directory, flush=True)
+
+asyncio.run(main())
+"""
+
 _HOLDER = (
     "import fcntl, os, sys, time\n"
     "fd = os.open(sys.argv[1], os.O_RDWR)\n"
@@ -62,16 +72,28 @@ def _cmdline(pid: int) -> bytes:
 
 
 def _pids_using(directory: Path) -> list[int]:
-    needle = str(directory).encode()
+    auth = os.fsencode(directory / "Xauthority")
     return [
         int(entry.name)
         for entry in Path("/proc").iterdir()
-        if entry.name.isdigit() and needle in _cmdline(int(entry.name))
+        if entry.name.isdigit() and auth in _cmdline(int(entry.name)).split(b"\0")
     ]
 
 
-def _kill_leftovers(directory: Path) -> None:
+def _is_display_directory(directory: Path, root: Path) -> bool:
+    return (
+        directory.is_absolute()
+        and directory.name.startswith(DIRECTORY_PREFIX)
+        and directory.parent == root
+    )
+
+
+def _kill_leftovers(directory: Path, root: Path) -> None:
+    if not _is_display_directory(directory, root):
+        return
     for pid in _pids_using(directory):
+        if not _xvfb._is_display(pid, directory):
+            continue
         with contextlib.suppress(ProcessLookupError):
             os.kill(pid, signal.SIGKILL)
 
@@ -100,12 +122,19 @@ def _xvfb_pid(directory: Path) -> int | None:
     return None
 
 
+def _xvfb_alive(pid: int) -> bool:
+    argv0 = _cmdline(pid).split(b"\0", 1)[0]
+    return os.path.basename(argv0) == b"Xvfb"
+
+
 def test_lock_held_is_false_for_a_missing_file(tmp_path: Path) -> None:
     assert _xvfb_server.lock_held(tmp_path / LOCK_FILE) is False
 
 
 @linux_only
 def test_lock_held_tracks_an_flock_on_another_descriptor(tmp_path: Path) -> None:
+    import fcntl
+
     path = tmp_path / LOCK_FILE
     path.touch()
     holder = os.open(path, os.O_RDWR)
@@ -122,6 +151,8 @@ def test_lock_held_tracks_an_flock_on_another_descriptor(tmp_path: Path) -> None
 def test_sweep_removes_only_stale_owned_display_directories(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
+    import fcntl
+
     monkeypatch.setattr(_xvfb_server, "SWEEP_MIN_AGE_S", 0)
     stale = tmp_path / f"{DIRECTORY_PREFIX}stale"
     stale.mkdir()
@@ -177,14 +208,20 @@ def test_owner_exit_stops_its_temporary_display(tmp_path: Path, mode: str) -> No
     directory: Path | None = None
     try:
         assert owner.stdout is not None
-        directory = Path(owner.stdout.readline().decode().strip())
+        line = owner.stdout.readline().decode().strip()
+        candidate = Path(line)
+        if not _is_display_directory(candidate, tmp_path):
+            owner.wait(timeout=10)
+            msg = f"owner printed no display directory (line={line!r}, exit={owner.returncode})"
+            raise AssertionError(msg)
+        directory = candidate
         owner.wait(timeout=10)
 
         assert _wait_until(lambda: not _pids_using(directory) and not directory.exists())
     finally:
         owner.kill()
         if directory is not None:
-            _kill_leftovers(directory)
+            _kill_leftovers(directory, tmp_path)
 
 
 @needs_xvfb
@@ -209,7 +246,7 @@ async def test_killed_helper_lets_xvfb_die_and_stop_removes_the_directory(
 
         assert not directory.exists()
     finally:
-        _kill_leftovers(directory)
+        _kill_leftovers(directory, tmp_path)
 
 
 @needs_xvfb
@@ -237,27 +274,42 @@ def test_xvfb_is_not_launched_with_a_blocked_sigterm(
 
         assert not directory.exists()
     finally:
-        _kill_leftovers(directory)
+        _kill_leftovers(directory, tmp_path)
 
 
 @needs_xvfb
-async def test_detached_display_outlives_its_opener_until_stop_detached(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    monkeypatch.setenv("TMPDIR", str(tmp_path))
-    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
-    virtual = await display.VirtualDisplay.start(640, 480, detached=True)
-    directory = virtual.directory
+def test_detached_display_outlives_its_opener_until_stop_detached(tmp_path: Path) -> None:
+    opener = subprocess.Popen(  # noqa: S603
+        [sys.executable, "-c", _DETACHED_OPENER],
+        env={**os.environ, "TMPDIR": str(tmp_path)},
+        stdout=subprocess.PIPE,
+    )
+    pid: int | None = None
+    directory: Path | None = None
     try:
+        assert opener.stdout is not None
+        line = opener.stdout.readline().decode().strip()
+        pid_text, _, raw_directory = line.partition(" ")
+        candidate = Path(raw_directory)
+        if not pid_text.isdigit() or not _is_display_directory(candidate, tmp_path):
+            msg = f"opener printed no detached display (line={line!r}, exit={opener.poll()})"
+            raise AssertionError(msg)
+        pid, directory = int(pid_text), candidate
+        assert opener.wait(timeout=10) == 0
+
+        assert _xvfb_alive(pid), "detached Xvfb died with its opener"
         assert _xvfb_server.lock_held(directory / LOCK_FILE) is True
+        assert (directory / "Xauthority").exists()
 
-        display.stop_detached(virtual.pid, directory)
-        virtual._process.wait(timeout=5)
+        display.stop_detached(pid, directory)
 
-        assert _pids_using(directory) == []
+        assert _wait_until(lambda: not _xvfb_alive(pid), timeout=5)
         assert not directory.exists()
     finally:
-        _kill_leftovers(directory)
+        opener.kill()
+        opener.wait(timeout=5)
+        if directory is not None:
+            _kill_leftovers(directory, tmp_path)
 
 
 @linux_only
@@ -302,3 +354,112 @@ async def test_missing_helper_startup_reports_xvfb_and_leaves_no_directory(
 
     assert excinfo.value.code is ErrorCode.BROWSER_LAUNCH
     assert not any(tmp_path.glob(f"{DIRECTORY_PREFIX}*"))
+
+
+@linux_only
+def test_unopenable_lock_file_counts_as_held_so_sweep_keeps_the_directory(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    if os.geteuid() == 0:
+        pytest.skip("root opens files regardless of their mode")
+    monkeypatch.setattr(_xvfb_server, "SWEEP_MIN_AGE_S", 0)
+    directory = tmp_path / f"{DIRECTORY_PREFIX}unreadable"
+    directory.mkdir()
+    lock = directory / LOCK_FILE
+    lock.touch()
+    lock.chmod(0o000)
+    try:
+        assert _xvfb_server.lock_held(lock) is True
+        _xvfb_server.sweep(tmp_path)
+        assert directory.is_dir()
+    finally:
+        lock.chmod(0o600)
+
+
+@needs_xvfb
+async def test_display_starts_when_descriptors_exceed_select_limit(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    import resource
+
+    soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
+    if hard != resource.RLIM_INFINITY and hard < 1200:
+        pytest.skip("needs a hard RLIMIT_NOFILE of at least 1200")
+    monkeypatch.setenv("TMPDIR", str(tmp_path))
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
+    resource.setrlimit(resource.RLIMIT_NOFILE, (max(soft, 1200), hard))
+    held: list[int] = []
+    try:
+        while not held or held[-1] < 1100:
+            held.append(os.open(os.devnull, os.O_RDONLY))
+        virtual = await display.VirtualDisplay.start(640, 480)
+        await virtual.stop()
+    finally:
+        for fd in held:
+            os.close(fd)
+        resource.setrlimit(resource.RLIMIT_NOFILE, (soft, hard))
+
+    assert not any(tmp_path.glob(f"{DIRECTORY_PREFIX}*"))
+
+
+@linux_only
+def test_stop_detached_ignores_a_process_whose_auth_path_only_extends_the_directory(
+    tmp_path: Path,
+) -> None:
+    directory = tmp_path / f"{DIRECTORY_PREFIX}abc"
+    directory.mkdir()
+    longer_dir = tmp_path / f"{DIRECTORY_PREFIX}abcd"
+    fake_xvfb = tmp_path / "Xvfb"
+    fake_xvfb.symlink_to(sys.executable)
+    decoy = subprocess.Popen(  # noqa: S603
+        [
+            str(fake_xvfb),
+            "-c",
+            "import time; time.sleep(60)",
+            "-auth",
+            str(longer_dir / "Xauthority"),
+        ]
+    )
+    try:
+        display.stop_detached(decoy.pid, directory)
+        assert decoy.poll() is None
+    finally:
+        decoy.kill()
+        decoy.wait(timeout=5)
+
+    assert not directory.exists()
+
+
+@linux_only
+def test_stop_detached_waits_for_a_killed_display_to_release_its_lock(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setattr(_xvfb, "_signal_pidfd", lambda pid, directory: False)
+    monkeypatch.setattr(_xvfb, "STOP_TIMEOUT_S", 0.5)
+    directory = tmp_path / f"{DIRECTORY_PREFIX}fallback"
+    directory.mkdir()
+    lock = directory / LOCK_FILE
+    lock.touch()
+    fake_xvfb = tmp_path / "Xvfb"
+    fake_xvfb.symlink_to(sys.executable)
+    script = (
+        "import fcntl, os, signal, time; "
+        "signal.signal(signal.SIGTERM, signal.SIG_IGN); "
+        f"fd = os.open({str(lock)!r}, os.O_RDWR); "
+        "fcntl.flock(fd, fcntl.LOCK_EX); "
+        "print('ok', flush=True); time.sleep(60)"
+    )
+    holder = subprocess.Popen(  # noqa: S603
+        [str(fake_xvfb), "-c", script, "-auth", str(directory / "Xauthority")],
+        stdout=subprocess.PIPE,
+    )
+    try:
+        assert holder.stdout is not None
+        assert holder.stdout.readline() == b"ok\n"
+        _xvfb.stop_detached(holder.pid, directory)
+        assert holder.poll() is not None
+    finally:
+        holder.kill()
+        holder.wait(timeout=5)
+
+    assert not directory.exists()

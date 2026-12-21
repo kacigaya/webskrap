@@ -922,6 +922,64 @@ async def test_idle_cleanup_skips_busy_and_recent_sessions(
     assert sorted(mcp_browser._owned) == ["busy", "recent"]
 
 
+async def test_browser_close_all_attempts_every_session_and_keeps_failed_ownership(
+    monkeypatch: Any, tmp_path: Path
+) -> None:
+    running = {"second": 2}
+    closed = _fake_sessions(monkeypatch, tmp_path, running, launched={"second"})
+    real_close = browser_session.close_session
+
+    def broken_first(name: str, *, delete_data: bool = False) -> dict[str, Any]:
+        if name == "broken":
+            raise WebSkrapError("display stuck", code=ErrorCode.BROWSER_LAUNCH)
+        return real_close(name, delete_data=delete_data)
+
+    monkeypatch.setattr(browser_session, "close_session", broken_first)
+    monkeypatch.setattr(browser_session, "list_session_names", lambda: ["broken", "second"])
+    mcp_browser._owned.update(
+        broken=mcp_browser._Owned(pid=1, last_used=0.0),
+        second=mcp_browser._Owned(pid=2, last_used=0.0),
+    )
+
+    with pytest.raises(WebSkrapError) as caught:
+        await mcp_server.browser_close(all_sessions=True)
+
+    assert str(caught.value).startswith(
+        "could not close 1 of 2 sessions: broken: display stuck (closed: second)"
+    )
+    assert caught.value.code is ErrorCode.BROWSER_LAUNCH
+    assert closed == ["second"]
+    assert sorted(mcp_browser._owned) == ["broken"]
+
+
+async def test_failed_idle_close_keeps_ownership_and_retries(
+    monkeypatch: Any, tmp_path: Path
+) -> None:
+    running = {"flaky": 1}
+    closed = _fake_sessions(monkeypatch, tmp_path, running, launched={"flaky"})
+    real_close = browser_session.close_session
+    failures = [True]
+
+    def flaky_close(name: str, *, delete_data: bool = False) -> dict[str, Any]:
+        if failures:
+            failures.pop()
+            raise WebSkrapError("display stuck", code=ErrorCode.BROWSER_LAUNCH)
+        return real_close(name, delete_data=delete_data)
+
+    monkeypatch.setattr(browser_session, "close_session", flaky_close)
+    await mcp_server.browser_open(session="flaky")
+    mcp_browser._owned["flaky"].last_used -= 120
+
+    await mcp_browser.close_owned_sessions(idle_s=60)
+    assert closed == []
+    assert "flaky" in mcp_browser._owned
+
+    mcp_browser._owned["flaky"].last_used -= 120
+    await mcp_browser.close_owned_sessions(idle_s=60)
+    assert closed == ["flaky"]
+    assert "flaky" not in mcp_browser._owned
+
+
 async def test_idle_cleanup_runs_only_when_opted_in(monkeypatch: Any, tmp_path: Path) -> None:
     running = {"mine": 11}
     closed = _fake_sessions(monkeypatch, tmp_path, running, launched={"mine"})

@@ -32,12 +32,15 @@ for the next session of the same size before it is released.
 from __future__ import annotations
 
 import asyncio
+import functools
 import logging
 import shutil
 import subprocess  # nosec B404  # noqa: S404 - only types and a terminate call
 import sys
 import threading
 from pathlib import Path
+
+from anyio import CancelScope
 
 from webskrap.display import _helper, _xvfb
 from webskrap.display._xvfb import (
@@ -67,6 +70,27 @@ __all__ = [
     "stop_detached",
     "write_cookie_file",
 ]
+
+
+async def _stop_started(startup: asyncio.Future[VirtualDisplay], cancelled: BaseException) -> None:
+    try:
+        virtual_display = await startup
+    except Exception:
+        return
+    await virtual_display.stop_after(cancelled)
+
+
+async def _stop_once_started(
+    startup: asyncio.Future[VirtualDisplay], cancelled: BaseException
+) -> None:
+    # Shielded and re-awaited: repeated cancels must not abandon the stop.
+    with CancelScope(shield=True):
+        cleanup = asyncio.ensure_future(_stop_started(startup, cancelled))
+        while not cleanup.done():
+            try:
+                await asyncio.shield(cleanup)
+            except asyncio.CancelledError:
+                continue
 
 
 class VirtualDisplay:
@@ -126,16 +150,14 @@ class VirtualDisplay:
             WebSkrapError: ``browser_launch`` if this host cannot provide a
                 display, or it does not become ready in time.
         """
-        startup = asyncio.create_task(asyncio.to_thread(cls._start, width, height, detached))
+        # A Future, not a Task: asyncio.run cancels all Tasks at shutdown.
+        startup = asyncio.get_running_loop().run_in_executor(
+            None, functools.partial(cls._start, width, height, detached)
+        )
         try:
             return await asyncio.shield(startup)
         except asyncio.CancelledError as cancelled:
-            try:
-                virtual_display = await startup
-            except Exception:
-                virtual_display = None
-            else:
-                await asyncio.shield(virtual_display.stop_after(cancelled))
+            await _stop_once_started(startup, cancelled)
             raise
 
     @classmethod

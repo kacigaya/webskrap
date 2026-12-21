@@ -58,11 +58,11 @@ def start(
         WebSkrapError: If Xvfb is not installed, or the server exits or does
             not become ready in time.
     """
-    _xvfb_server.sweep()
     executable = shutil.which("Xvfb")
     if executable is None:
         msg = "virtual_display needs Xvfb. Install it (Debian/Ubuntu: apt install xvfb)"
         raise WebSkrapError(msg, code=ErrorCode.BROWSER_LAUNCH)
+    _xvfb_server.sweep()
     if detached:
         try:
             process, number, directory = _xvfb_server.launch(executable, width, height)
@@ -85,21 +85,26 @@ def start(
         stderr=subprocess.DEVNULL,
         start_new_session=True,
     )
-    report = _read_report(helper)
-    if report is None:
-        _helper_failed(helper, "sent no valid report")
-    if "error" in report:
-        _helper_failed(helper, str(report["error"]))
-    display, directory, pid = report.get("display"), report.get("directory"), report.get("pid")
-    if (
-        type(display) is not int
-        or display < 0
-        or type(pid) is not int
-        or type(directory) is not str
-        or not Path(directory).is_absolute()
-        or not Path(directory).name.startswith(DIRECTORY_PREFIX)
-    ):
-        _helper_failed(helper, "sent an invalid report")
+    try:
+        report = _read_report(helper)
+        if report is None:
+            _helper_failed("sent no valid report")
+        if "error" in report:
+            _helper_failed(str(report["error"]))
+        display, directory, pid = report.get("display"), report.get("directory"), report.get("pid")
+        if (
+            type(display) is not int
+            or display < 0
+            or type(pid) is not int
+            or type(directory) is not str
+            or not Path(directory).is_absolute()
+            or not Path(directory).name.startswith(DIRECTORY_PREFIX)
+        ):
+            _helper_failed("sent an invalid report")
+    except BaseException:
+        with suppress(WebSkrapError):
+            stop(helper, None)
+        raise
     return helper, f":{display}", Path(directory)
 
 
@@ -173,7 +178,7 @@ def _signal_pidfd(pid: int, directory: Path) -> bool:
             for sig in (signal.SIGTERM, signal.SIGKILL):
                 with suppress(ProcessLookupError):
                     signal.pidfd_send_signal(fd, sig)
-                if select.select([fd], [], [], STOP_TIMEOUT_S)[0]:
+                if _readable(fd, STOP_TIMEOUT_S):
                     break
         with suppress(ChildProcessError):
             os.waitpid(pid, os.WNOHANG)
@@ -188,11 +193,19 @@ def _signal_pid(pid: int, directory: Path) -> None:
         return
     with suppress(ProcessLookupError):
         os.kill(pid, signal.SIGTERM)
-        deadline = time.monotonic() + STOP_TIMEOUT_S
-        while _is_display(pid, directory) and time.monotonic() < deadline:
-            time.sleep(0.05)
-        if _is_display(pid, directory):
+        if not _wait_stopped(pid, directory):
             os.kill(pid, signal.SIGKILL)
+            _wait_stopped(pid, directory)
+
+
+def _wait_stopped(pid: int, directory: Path) -> bool:
+    """Poll until ``pid`` stops being the display; False if it outlives STOP_TIMEOUT_S."""
+    deadline = time.monotonic() + STOP_TIMEOUT_S
+    while _is_display(pid, directory):
+        if time.monotonic() >= deadline:
+            return False
+        time.sleep(0.05)
+    return True
 
 
 def _is_display(pid: int, directory: Path) -> bool:
@@ -211,7 +224,20 @@ def _is_display(pid: int, directory: Path) -> bool:
         command = Path(f"/proc/{pid}/cmdline").read_bytes()
     except OSError:
         return False
-    return b"Xvfb" in command and str(directory).encode() in command
+    argv = command.split(b"\0")
+    if os.path.basename(argv[0]) != b"Xvfb":
+        return False
+    auth = os.fsencode(directory / "Xauthority")
+    return any(argv[i] == b"-auth" and argv[i + 1] == auth for i in range(len(argv) - 1))
+
+
+def _readable(fd: int, timeout_s: float) -> bool:
+    """True when ``fd`` becomes readable within ``timeout_s``; poll has no FD_SETSIZE limit."""
+    if sys.platform == "win32":
+        return False
+    poller = select.poll()
+    poller.register(fd, select.POLLIN)
+    return bool(poller.poll(timeout_s * 1000))
 
 
 def _read_report(helper: subprocess.Popen[bytes]) -> dict[str, object] | None:
@@ -223,7 +249,7 @@ def _read_report(helper: subprocess.Popen[bytes]) -> dict[str, object] | None:
     line = b""
     while not line.endswith(b"\n") and len(line) < _MAX_REPORT_BYTES:
         remaining = deadline - time.monotonic()
-        if remaining <= 0 or not select.select([fd], [], [], remaining)[0]:
+        if remaining <= 0 or not _readable(fd, remaining):
             return None
         chunk = os.read(fd, _MAX_REPORT_BYTES - len(line))
         if not chunk:
@@ -236,8 +262,6 @@ def _read_report(helper: subprocess.Popen[bytes]) -> dict[str, object] | None:
     return report if isinstance(report, dict) else None
 
 
-def _helper_failed(helper: subprocess.Popen[bytes], reason: str) -> NoReturn:
-    with suppress(WebSkrapError):
-        stop(helper, None)
+def _helper_failed(reason: str) -> NoReturn:
     msg = f"Xvfb helper: {reason}"
     raise WebSkrapError(msg, code=ErrorCode.BROWSER_LAUNCH)
