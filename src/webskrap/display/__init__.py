@@ -11,14 +11,18 @@ patching one token of it. No backend falls back to headless mode or to
 Each platform has its own backend behind :class:`VirtualDisplay`:
 
 - Linux: a private Xvfb server (:mod:`webskrap.display._xvfb`). The browser
-  reaches it through ``DISPLAY`` and ``XAUTHORITY``.
+  reaches it through ``DISPLAY`` and ``XAUTHORITY``. A temporary server is
+  owned by a helper (:mod:`webskrap.display._xvfb_server`) that stops it when
+  its owner exits.
 - macOS: a CoreGraphics ``CGVirtualDisplay`` (:mod:`webskrap.display._macos`).
 - Windows: one monitor of the open-source Virtual Display Driver, an IddCx
   driver an administrator installs (:mod:`webskrap.display._windows`).
 
 On macOS and Windows a helper process (:mod:`webskrap.display._helper`) holds
 the display, so it outlives the command that opened a persistent session,
-and the browser window is placed on it with ``--window-position``.
+and the browser window is placed on it with ``--window-position``. A
+temporary Linux display has a helper too, which stops Xvfb when its owner
+exits.
 
 Adding or removing a macOS display makes the whole desktop blank for a
 moment, so a stopped temporary macOS display waits :data:`IDLE_TIMEOUT_S`
@@ -28,12 +32,15 @@ for the next session of the same size before it is released.
 from __future__ import annotations
 
 import asyncio
+import functools
 import logging
 import shutil
 import subprocess  # nosec B404  # noqa: S404 - only types and a terminate call
 import sys
 import threading
 from pathlib import Path
+
+from anyio import CancelScope
 
 from webskrap.display import _helper, _xvfb
 from webskrap.display._xvfb import (
@@ -65,15 +72,36 @@ __all__ = [
 ]
 
 
+async def _stop_started(startup: asyncio.Future[VirtualDisplay], cancelled: BaseException) -> None:
+    try:
+        virtual_display = await startup
+    except Exception:
+        return
+    await virtual_display.stop_after(cancelled)
+
+
+async def _stop_once_started(
+    startup: asyncio.Future[VirtualDisplay], cancelled: BaseException
+) -> None:
+    # Shielded and re-awaited: repeated cancels must not abandon the stop.
+    with CancelScope(shield=True):
+        cleanup = asyncio.ensure_future(_stop_started(startup, cancelled))
+        while not cleanup.done():
+            try:
+                await asyncio.shield(cleanup)
+            except asyncio.CancelledError:
+                continue
+
+
 class VirtualDisplay:
     """One running virtual display and what a browser needs to use it.
 
     Create with :meth:`start`; :meth:`stop` releases the display and removes
     its owner-only directory. Both are safe to call from async code. A
-    process killed without running :meth:`stop` (SIGKILL) leaves a Linux
-    Xvfb running, as it would a temporary browser profile. On macOS and
-    Windows the helper notices that its owner is gone and releases the
-    display, unless it was started ``detached``.
+    process killed without running :meth:`stop` (SIGKILL) releases its
+    display too. A temporary Linux Xvfb is stopped by its helper, and on macOS
+    and Windows the helper notices that its owner is gone, unless the display
+    was started ``detached``.
     """
 
     def __init__(
@@ -92,7 +120,7 @@ class VirtualDisplay:
 
     @property
     def pid(self) -> int:
-        """Return the process that holds the display (Xvfb or the helper)."""
+        """Return the process that holds the display: Xvfb if detached, else its helper."""
         return self._process.pid
 
     @property
@@ -115,28 +143,27 @@ class VirtualDisplay:
             width: Screen width in pixels.
             height: Screen height in pixels.
             detached: Keep the display after this process exits, for a
-                persistent browser session. Linux Xvfb always outlives it.
+                persistent browser session. A detached Linux Xvfb outlives it;
+                a temporary one does not.
 
         Raises:
             WebSkrapError: ``browser_launch`` if this host cannot provide a
                 display, or it does not become ready in time.
         """
-        startup = asyncio.create_task(asyncio.to_thread(cls._start, width, height, detached))
+        # A Future, not a Task: asyncio.run cancels all Tasks at shutdown.
+        startup = asyncio.get_running_loop().run_in_executor(
+            None, functools.partial(cls._start, width, height, detached)
+        )
         try:
             return await asyncio.shield(startup)
         except asyncio.CancelledError as cancelled:
-            try:
-                virtual_display = await startup
-            except Exception:
-                virtual_display = None
-            else:
-                await asyncio.shield(virtual_display.stop_after(cancelled))
+            await _stop_once_started(startup, cancelled)
             raise
 
     @classmethod
     def _start(cls, width: int, height: int, detached: bool = False) -> VirtualDisplay:
         if sys.platform.startswith("linux"):
-            process, display, directory = _xvfb.start(width, height)
+            process, display, directory = _xvfb.start(width, height, detached=detached)
             return cls(process, display, directory)
         reusable = sys.platform == "darwin" and not detached
         if reusable and (idle := _take_idle(width, height)) is not None:

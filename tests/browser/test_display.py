@@ -159,6 +159,109 @@ async def test_cancelled_start_stops_the_display_and_keeps_the_cancellation(
     assert excinfo.value.__notes__ == ["restore failed"]
 
 
+async def test_repeated_cancel_during_cleanup_still_stops_the_display(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    started = threading.Event()
+    release = threading.Event()
+    stopped: list[bool] = []
+
+    def start_blocking(_width: int, _height: int, _detached: bool) -> display.VirtualDisplay:
+        started.set()
+        release.wait()
+
+        class _Display(display.VirtualDisplay):
+            def __init__(self) -> None:
+                pass
+
+            async def stop(self) -> None:
+                stopped.append(True)
+
+        return _Display()
+
+    monkeypatch.setattr(display.VirtualDisplay, "_start", staticmethod(start_blocking))
+    task = asyncio.create_task(display.VirtualDisplay.start(800, 600))
+    assert await asyncio.to_thread(started.wait, 5)
+    task.cancel()
+    await asyncio.sleep(0.01)
+    task.cancel()
+    await asyncio.sleep(0.01)
+    task.cancel()
+    release.set()
+
+    with pytest.raises(asyncio.CancelledError):
+        await task
+
+    assert stopped == [True]
+
+
+async def test_cancel_during_stop_still_finishes_the_stop(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    release = threading.Event()
+    stop_entered = asyncio.Event()
+    stop_gate = asyncio.Event()
+    finished: list[bool] = []
+
+    def start_blocking(_width: int, _height: int, _detached: bool) -> display.VirtualDisplay:
+        release.wait()
+
+        class _Display(display.VirtualDisplay):
+            def __init__(self) -> None:
+                pass
+
+            async def stop(self) -> None:
+                stop_entered.set()
+                await stop_gate.wait()
+                finished.append(True)
+
+        return _Display()
+
+    monkeypatch.setattr(display.VirtualDisplay, "_start", staticmethod(start_blocking))
+    task = asyncio.create_task(display.VirtualDisplay.start(800, 600))
+    await asyncio.sleep(0.01)
+    task.cancel()
+    release.set()
+    await asyncio.wait_for(stop_entered.wait(), 5)
+    task.cancel()
+    stop_gate.set()
+
+    with pytest.raises(asyncio.CancelledError):
+        await task
+
+    assert finished == [True]
+
+
+def test_asyncio_run_shutdown_still_stops_a_display_that_starts_late(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    started = threading.Event()
+    release = threading.Event()
+    stopped: list[bool] = []
+
+    class _Display(display.VirtualDisplay):
+        def __init__(self) -> None:
+            pass
+
+        async def stop(self) -> None:
+            stopped.append(True)
+
+    def start_blocking(_width: int, _height: int, _detached: bool) -> display.VirtualDisplay:
+        started.set()
+        release.wait(5)
+        return _Display()
+
+    async def main() -> None:
+        asyncio.create_task(display.VirtualDisplay.start(800, 600))
+        assert await asyncio.to_thread(started.wait, 5)
+        threading.Timer(0.05, release.set).start()
+
+    monkeypatch.setattr(display.VirtualDisplay, "_start", staticmethod(start_blocking))
+    asyncio.run(main())
+
+    assert stopped == [True]
+
+
 def _xdpyinfo(executable: str, env: dict[str, str]) -> subprocess.CompletedProcess[str]:
     # Fixed argv resolved from PATH by the caller; nothing comes from input.
     return subprocess.run(  # noqa: S603

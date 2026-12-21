@@ -3,49 +3,56 @@
 The server is private to the session: it listens on no TCP port and requires
 an MIT-MAGIC-COOKIE held in an owner-only file, so another local user cannot
 connect to screenshot the page or inject input.
+
+A temporary server is owned by a helper process (:mod:`webskrap.display._xvfb_server`)
+that stops it when the owner exits. A detached server outlives its opener.
 """
 
 from __future__ import annotations
 
+import errno
+import json
 import os
-import secrets
+import select
 import shutil
 import signal
-import struct
-import subprocess  # nosec B404  # noqa: S404 - fixed argv for Xvfb, never a shell
+import subprocess  # nosec B404  # noqa: S404 - fixed argv for the Xvfb helper, never a shell
 import sys
-import tempfile
 import time
 from contextlib import suppress
 from pathlib import Path
+from typing import NoReturn
 
+from webskrap.display import _xvfb_server
+from webskrap.display._xvfb_server import (
+    DIRECTORY_PREFIX,
+    LOCK_FILE,
+    START_TIMEOUT_S,
+    STOP_TIMEOUT_S,
+    write_cookie_file,
+)
 from webskrap.errors import ErrorCode, WebSkrapError
 
-START_TIMEOUT_S = 10.0
-STOP_TIMEOUT_S = 5.0
-DIRECTORY_PREFIX = "webskrap-display-"
-# Xauthority family that matches any host; with an empty display number the
-# entry matches whichever display Xvfb picks, so the file can be written
-# before the server starts.
-_FAMILY_WILD = 0xFFFF
+__all__ = [
+    "DIRECTORY_PREFIX",
+    "START_TIMEOUT_S",
+    "STOP_TIMEOUT_S",
+    "start",
+    "stop",
+    "stop_detached",
+    "write_cookie_file",
+]
+
+_MAX_REPORT_BYTES = 4096
 
 
-def write_cookie_file(path: Path, cookie: bytes) -> None:
-    """Write a one-entry Xauthority file readable only by its owner."""
-    fields = (b"", b"", b"MIT-MAGIC-COOKIE-1", cookie)
-    entry = struct.pack(">H", _FAMILY_WILD) + b"".join(
-        struct.pack(">H", len(field)) + field for field in fields
-    )
-    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-    with os.fdopen(fd, "wb") as handle:
-        handle.write(entry)
-
-
-def start(width: int, height: int) -> tuple[subprocess.Popen[bytes], str, Path]:
+def start(
+    width: int, height: int, *, detached: bool = False
+) -> tuple[subprocess.Popen[bytes], str, Path]:
     """Start a private Xvfb with one ``width`` x ``height`` 24-bit screen.
 
-    Returns the server process, its ``DISPLAY`` value and its owner-only
-    cookie directory.
+    Returns the process that holds the display (the helper, or Xvfb itself when
+    ``detached``), its ``DISPLAY`` value and its owner-only cookie directory.
 
     Raises:
         WebSkrapError: If Xvfb is not installed, or the server exits or does
@@ -55,78 +62,150 @@ def start(width: int, height: int) -> tuple[subprocess.Popen[bytes], str, Path]:
     if executable is None:
         msg = "virtual_display needs Xvfb. Install it (Debian/Ubuntu: apt install xvfb)"
         raise WebSkrapError(msg, code=ErrorCode.BROWSER_LAUNCH)
-
-    directory = Path(tempfile.mkdtemp(prefix=DIRECTORY_PREFIX))
+    _xvfb_server.sweep()
+    if detached:
+        try:
+            process, number, directory = _xvfb_server.launch(executable, width, height)
+        except _xvfb_server.LaunchError as exc:
+            raise WebSkrapError(str(exc), code=ErrorCode.BROWSER_LAUNCH) from exc
+        return process, f":{number}", directory
+    helper = subprocess.Popen(  # nosec B603  # noqa: S603
+        [
+            sys.executable,
+            "-I",
+            "-S",
+            str(Path(_xvfb_server.__file__).resolve()),
+            executable,
+            str(int(width)),
+            str(int(height)),
+            str(os.getpid()),
+        ],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL,
+        start_new_session=True,
+    )
     try:
-        auth_path = directory / "Xauthority"
-        write_cookie_file(auth_path, secrets.token_bytes(16))
-        read_fd, write_fd = os.pipe()
-        try:
-            with (directory / "xvfb.log").open("wb") as log:
-                # Fixed argv, no shell: the executable comes from PATH and
-                # every other argument is a constant, an integer, or this
-                # display's own temp directory.
-                process = subprocess.Popen(  # nosec B603  # noqa: S603
-                    [
-                        executable,
-                        "-displayfd",
-                        str(write_fd),
-                        "-screen",
-                        "0",
-                        f"{int(width)}x{int(height)}x24",
-                        "-auth",
-                        str(auth_path),
-                        "-nolisten",
-                        "tcp",
-                        # No -terminate: it would let any local user stop
-                        # the server with one refused connection attempt.
-                    ],
-                    pass_fds=(write_fd,),
-                    stdin=subprocess.DEVNULL,
-                    stdout=log,
-                    stderr=log,
-                    start_new_session=True,
-                )
-        finally:
-            os.close(write_fd)
-        try:
-            number = _read_display_number(read_fd, process)
-        except BaseException:
-            _terminate(process)
-            raise
-        finally:
-            os.close(read_fd)
+        report = _read_report(helper)
+        if report is None:
+            _helper_failed("sent no valid report")
+        if "error" in report:
+            _helper_failed(str(report["error"]))
+        display, directory, pid = report.get("display"), report.get("directory"), report.get("pid")
+        if (
+            type(display) is not int
+            or display < 0
+            or type(pid) is not int
+            or type(directory) is not str
+            or not Path(directory).is_absolute()
+            or not Path(directory).name.startswith(DIRECTORY_PREFIX)
+        ):
+            _helper_failed("sent an invalid report")
     except BaseException:
-        shutil.rmtree(directory, ignore_errors=True)
+        with suppress(WebSkrapError):
+            stop(helper, None)
         raise
-    return process, f":{number}", directory
+    return helper, f":{display}", Path(directory)
 
 
-def stop(process: subprocess.Popen[bytes], directory: Path) -> None:
-    """Terminate the server and delete its cookie directory."""
-    _terminate(process)
-    shutil.rmtree(directory, ignore_errors=True)
+def stop(process: subprocess.Popen[bytes], directory: Path | None) -> None:
+    """Stop a display and delete its cookie directory once its server is gone.
+
+    Closing a helper's input makes it stop Xvfb and delete the directory itself.
+
+    Raises:
+        WebSkrapError: If the server does not stop; its files are kept.
+    """
+    if process.stdin is None:
+        if _xvfb_server.terminate(process):
+            if directory is not None:
+                shutil.rmtree(directory, ignore_errors=True)
+            return
+        msg = f"Xvfb did not stop; display files kept at {directory}"
+        raise WebSkrapError(msg, code=ErrorCode.BROWSER_LAUNCH)
+    with suppress(OSError, ValueError):
+        process.stdin.write(b"x")
+    with suppress(OSError):
+        process.stdin.close()
+    if process.stdout is not None:
+        process.stdout.close()
+    try:
+        process.wait(timeout=2 * STOP_TIMEOUT_S + 5)
+    except subprocess.TimeoutExpired:
+        msg = f"Xvfb helper did not stop; display files kept at {directory}"
+        raise WebSkrapError(msg, code=ErrorCode.BROWSER_LAUNCH) from None
+    if directory is not None and not _xvfb_server.lock_held(directory / LOCK_FILE):
+        shutil.rmtree(directory, ignore_errors=True)
 
 
 def stop_detached(pid: int, directory: Path) -> None:
     """Stop a display that outlived the process that started it.
 
     A persistent browser session keeps its display after the opening command
-    exits. The PID is signalled only while its command line still names this
-    display's cookie directory, so a recycled PID is never killed. Only a
-    directory this module created is removed.
+    exits. The directory is deleted only when its Xvfb no longer holds the lock.
+
+    Raises:
+        WebSkrapError: If the display does not stop; its files are kept.
     """
     if sys.platform == "win32" or not directory.name.startswith(DIRECTORY_PREFIX):
         return
-    if _is_display(pid, directory):
-        with suppress(ProcessLookupError):
-            os.kill(pid, signal.SIGTERM)
-            deadline = time.monotonic() + STOP_TIMEOUT_S
-            while _is_display(pid, directory) and time.monotonic() < deadline:
-                time.sleep(0.05)
-            if _is_display(pid, directory):
-                os.kill(pid, signal.SIGKILL)
+    if not _signal_pidfd(pid, directory):
+        _signal_pid(pid, directory)
+    lock = directory / LOCK_FILE
+    if _xvfb_server.lock_held(lock) or (not lock.exists() and _is_display(pid, directory)):
+        msg = f"Xvfb did not stop; display files kept at {directory}"
+        raise WebSkrapError(msg, code=ErrorCode.BROWSER_LAUNCH)
     shutil.rmtree(directory, ignore_errors=True)
+
+
+def _signal_pidfd(pid: int, directory: Path) -> bool:
+    """Signal ``pid`` through a pidfd opened before its identity is checked.
+
+    Returns False when this kernel offers no pidfds, so the caller uses the PID.
+    """
+    if sys.platform != "linux":
+        return False
+    try:
+        fd = os.pidfd_open(pid)
+    except ProcessLookupError:
+        return True
+    except OSError as exc:
+        if exc.errno in (errno.ENOSYS, errno.EPERM):
+            return False
+        raise
+    try:
+        if _is_display(pid, directory):
+            for sig in (signal.SIGTERM, signal.SIGKILL):
+                with suppress(ProcessLookupError):
+                    signal.pidfd_send_signal(fd, sig)
+                if _readable(fd, STOP_TIMEOUT_S):
+                    break
+        with suppress(ChildProcessError):
+            os.waitpid(pid, os.WNOHANG)
+    finally:
+        os.close(fd)
+    return True
+
+
+def _signal_pid(pid: int, directory: Path) -> None:
+    """Signal ``pid`` by number. Racy, so used only where pidfds are missing."""
+    if sys.platform == "win32" or not _is_display(pid, directory):
+        return
+    with suppress(ProcessLookupError):
+        os.kill(pid, signal.SIGTERM)
+        if not _wait_stopped(pid, directory):
+            os.kill(pid, signal.SIGKILL)
+            _wait_stopped(pid, directory)
+
+
+def _wait_stopped(pid: int, directory: Path) -> bool:
+    """Poll until ``pid`` stops being the display; False if it outlives STOP_TIMEOUT_S."""
+    deadline = time.monotonic() + STOP_TIMEOUT_S
+    while _is_display(pid, directory):
+        if time.monotonic() >= deadline:
+            return False
+        time.sleep(0.05)
+    return True
 
 
 def _is_display(pid: int, directory: Path) -> bool:
@@ -145,40 +224,44 @@ def _is_display(pid: int, directory: Path) -> bool:
         command = Path(f"/proc/{pid}/cmdline").read_bytes()
     except OSError:
         return False
-    return b"Xvfb" in command and str(directory).encode() in command
+    argv = command.split(b"\0")
+    if os.path.basename(argv[0]) != b"Xvfb":
+        return False
+    auth = os.fsencode(directory / "Xauthority")
+    return any(argv[i] == b"-auth" and argv[i + 1] == auth for i in range(len(argv) - 1))
 
 
-def _read_display_number(fd: int, process: subprocess.Popen[bytes]) -> int:
-    """Wait for Xvfb to write its display number to ``fd`` (it does when ready)."""
+def _readable(fd: int, timeout_s: float) -> bool:
+    """True when ``fd`` becomes readable within ``timeout_s``; poll has no FD_SETSIZE limit."""
     if sys.platform == "win32":
-        msg = "virtual display needs Linux with Xvfb"
-        raise WebSkrapError(msg, code=ErrorCode.BROWSER_LAUNCH)
-    os.set_blocking(fd, False)
-    deadline = time.monotonic() + START_TIMEOUT_S
-    received = b""
-    while time.monotonic() < deadline:
-        try:
-            chunk = os.read(fd, 32)
-        except BlockingIOError:
-            chunk = None
-        if chunk:
-            received += chunk
-            if received.endswith(b"\n") and received.strip().isdigit():
-                return int(received.strip())
-        elif process.poll() is not None:
-            msg = f"Xvfb exited during startup (status {process.returncode})"
-            raise WebSkrapError(msg, code=ErrorCode.BROWSER_LAUNCH)
-        time.sleep(0.02)
-    msg = f"Xvfb did not report a display within {START_TIMEOUT_S:.0f}s"
-    raise WebSkrapError(msg, code=ErrorCode.BROWSER_LAUNCH)
+        return False
+    poller = select.poll()
+    poller.register(fd, select.POLLIN)
+    return bool(poller.poll(timeout_s * 1000))
 
 
-def _terminate(process: subprocess.Popen[bytes]) -> None:
-    if process.poll() is not None:
-        return
-    process.terminate()
+def _read_report(helper: subprocess.Popen[bytes]) -> dict[str, object] | None:
+    """Return the helper's one-line JSON report, or None on EOF, timeout or bad JSON."""
+    if helper.stdout is None:
+        return None
+    fd = helper.stdout.fileno()
+    deadline = time.monotonic() + START_TIMEOUT_S + STOP_TIMEOUT_S
+    line = b""
+    while not line.endswith(b"\n") and len(line) < _MAX_REPORT_BYTES:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0 or not _readable(fd, remaining):
+            return None
+        chunk = os.read(fd, _MAX_REPORT_BYTES - len(line))
+        if not chunk:
+            return None
+        line += chunk
     try:
-        process.wait(timeout=STOP_TIMEOUT_S)
-    except subprocess.TimeoutExpired:
-        process.kill()
-        process.wait()
+        report = json.loads(line)
+    except ValueError:
+        return None
+    return report if isinstance(report, dict) else None
+
+
+def _helper_failed(reason: str) -> NoReturn:
+    msg = f"Xvfb helper: {reason}"
+    raise WebSkrapError(msg, code=ErrorCode.BROWSER_LAUNCH)

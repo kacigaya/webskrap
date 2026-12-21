@@ -33,7 +33,7 @@ from webskrap.config.parsing import (
     parse_wait_until,
     parse_webrtc_ip_handling_policy,
 )
-from webskrap.errors import ErrorCode, WebSkrapError
+from webskrap.errors import ErrorCode, WebSkrapError, classify
 from webskrap.interfaces.cli_output import (
     OutputFormat,
     fail,
@@ -375,7 +375,20 @@ def close_command(
                 msg = f"session '{session}' is not open"
                 raise WebSkrapError(msg, code=ErrorCode.NO_SESSION)
             names = [session]
-        closed = [browser_session.close_session(name, delete_data=delete_data) for name in names]
+        closed: list[dict[str, Any]] = []
+        failed: list[tuple[str, Exception]] = []
+        for name in names:
+            try:
+                closed.append(browser_session.close_session(name, delete_data=delete_data))
+            except Exception as exc:
+                if not all_sessions:
+                    raise
+                failed.append((name, exc))
+        if failed:
+            details = "; ".join(f"{name}: {exc}" for name, exc in failed)
+            done = ", ".join(entry["session"] for entry in closed) or "none"
+            msg = f"could not close {len(failed)} of {len(names)} sessions: {details}"
+            raise WebSkrapError(f"{msg} (closed: {done})", code=classify(failed[0][1]))
     except WebSkrapError as exc:
         fail(exc, output_format)
     if output_format == "json":

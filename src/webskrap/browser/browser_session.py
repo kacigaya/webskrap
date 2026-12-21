@@ -565,8 +565,9 @@ async def open_session(
 
         if state is None:
             if existing is not None:
-                # A crashed browser leaves its display running.
-                _stop_display(existing)
+                # A crashed browser leaves its display running. A failed stop raises
+                # here and keeps the state, so the next open or close retries it.
+                await asyncio.to_thread(_stop_display, existing)
             launch_gpu = effective_gpu(gpu, virtual_display=config.uses_virtual_display())
             if launch_gpu is GpuBackend.MESA:
                 require_lavapipe()
@@ -655,7 +656,16 @@ async def open_session(
                 # and would hold the profile lock against the next open.
                 kill_browser(pid, force=True)
                 try:
-                    _stop_display(display_state)
+                    # A Future, not to_thread: task cancel would abandon the stop, and no
+                    # state file exists to retry it. The loop absorbs repeated cancels.
+                    stop = asyncio.get_running_loop().run_in_executor(
+                        None, _stop_display, display_state
+                    )
+                    with CancelScope(shield=True):
+                        while not stop.done():
+                            with suppress(asyncio.CancelledError):
+                                await asyncio.shield(stop)
+                    stop.result()
                 except Exception as cleanup:
                     exc.add_note(str(cleanup))
                 raise
@@ -775,6 +785,9 @@ def close_session(name: str, *, delete_data: bool | None = None) -> dict[str, An
 
     ``delete_data`` None deletes the data unless the session was opened with
     ``keep_data``; True or False overrides that choice for this close.
+
+    If the session's virtual display does not stop, the error propagates and the
+    state and profile are kept, so a later close or open retries the stop.
     """
     operation_lock = _SessionOperationLock.acquire(name)
     try:
@@ -784,12 +797,10 @@ def close_session(name: str, *, delete_data: bool | None = None) -> dict[str, An
         state = read_state(directory)
         if state is not None and session_running(directory, state):
             _terminate(directory, state, delete_data)
-        try:
-            if state is not None:
-                _stop_display(state)
-        finally:
-            state_path(directory).unlink(missing_ok=True)
-            deleted = delete_data and directory.is_dir() and _remove_profile(directory)
+        if state is not None:
+            _stop_display(state)
+        state_path(directory).unlink(missing_ok=True)
+        deleted = delete_data and directory.is_dir() and _remove_profile(directory)
     finally:
         operation_lock.release()
     return {"session": name, "deleted_data": deleted}

@@ -1220,6 +1220,44 @@ def test_open_failure_cleans_up_unrecorded_browser_and_display(
     assert write_state.call_count == int(fails_during == "state write")
 
 
+def test_cancelled_open_waits_for_its_display_stop(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    _stub_session_launch(monkeypatch, tmp_path)
+    _stub_virtual_display(monkeypatch)
+    monkeypatch.setattr(browser_session, "effective_gpu", lambda *_args, **_kwargs: GpuBackend.AUTO)
+    monkeypatch.setattr(browser_session, "kill_browser", Mock())
+    monkeypatch.setattr(browser_session, "write_state", Mock(side_effect=OSError("state write")))
+    entered = threading.Event()
+    release = threading.Event()
+    stopped: list[tuple[int, Path]] = []
+
+    def stop(pid: int, path: Path) -> None:
+        entered.set()
+        release.wait(5)
+        stopped.append((pid, path))
+
+    monkeypatch.setattr(display, "stop_detached", stop)
+
+    async def scenario() -> None:
+        opening = asyncio.create_task(
+            browser_session.open_session("cancelled", virtual_display=True)
+        )
+        while not entered.is_set():
+            await asyncio.sleep(0.01)
+        opening.cancel()
+        await asyncio.sleep(0)
+        opening.cancel()
+        await asyncio.sleep(0)
+        assert not opening.done()
+        release.set()
+        with pytest.raises(OSError, match="state write"):
+            await opening
+
+    asyncio.run(asyncio.wait_for(scenario(), 10))
+    assert stopped == [(_FakeDisplay.pid, _FakeDisplay.directory)]
+
+
 def test_open_keeps_a_virtual_display_for_the_session_and_close_stops_it(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
@@ -1235,20 +1273,51 @@ def test_open_keeps_a_virtual_display_for_the_session_and_close_stops_it(
     assert stops == [(4321, _FakeDisplay.directory)]
 
 
-def test_close_removes_the_session_when_the_display_fails_to_restore(
+def test_close_keeps_the_session_until_its_display_stops(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     _stub_session_launch(monkeypatch, tmp_path)
     _stub_virtual_display(monkeypatch)
     monkeypatch.setattr(browser_session, "_terminate", lambda *_args: None)
     failure = WebSkrapError("virtual display cleanup failed", code=ErrorCode.BROWSER_LAUNCH)
-    monkeypatch.setattr(display, "stop_detached", Mock(side_effect=failure))
+    stop = Mock(side_effect=[failure, None])
+    monkeypatch.setattr(display, "stop_detached", stop)
+    directory = tmp_path / "browser" / "vd"
 
     asyncio.run(browser_session.open_session("vd", virtual_display=True))
     with pytest.raises(WebSkrapError, match="cleanup failed"):
         browser_session.close_session("vd")
+    assert browser_session.read_state(directory)["display_pid"] == _FakeDisplay.pid
+    assert directory.is_dir()
 
-    assert not (tmp_path / "browser" / "vd").exists()
+    assert browser_session.close_session("vd")["deleted_data"] is True
+    assert stop.call_count == 2
+    assert not directory.exists()
+
+
+def test_open_over_a_dead_browser_retries_its_display_stop(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    launches = _stub_session_launch(monkeypatch, tmp_path)
+    monkeypatch.setattr(browser_session, "session_running", lambda *_args: False)
+    failure = WebSkrapError("virtual display cleanup failed", code=ErrorCode.BROWSER_LAUNCH)
+    stop = Mock(side_effect=[failure, None])
+    monkeypatch.setattr(display, "stop_detached", stop)
+    directory = browser_session.create_session_dir("crashed")
+    browser_session.write_state(
+        directory,
+        {"pid": 99, "port": 1, "display_pid": 4321, "display_dir": "/tmp/webskrap-display-x"},  # noqa: S108
+    )
+
+    with pytest.raises(WebSkrapError, match="cleanup failed"):
+        asyncio.run(browser_session.open_session("crashed"))
+    assert launches == []
+    assert browser_session.read_state(directory)["display_pid"] == 4321
+
+    opened = asyncio.run(browser_session.open_session("crashed"))
+    assert opened["reused"] is False
+    assert len(launches) == 1
+    assert stop.call_count == 2
 
 
 def test_open_places_the_window_on_a_helper_display_and_detaches_it(
@@ -1402,10 +1471,23 @@ def test_stop_detached_does_not_wait_on_its_own_zombie(tmp_path: Path) -> None:
     # stopped display is this process's child and lingers as a zombie.
     owned = tmp_path / f"{display.DIRECTORY_PREFIX}child"
     owned.mkdir()
+    # Python started through a symlink does not keep that argv[0] on every build; bash sets it.
     child = subprocess.Popen(  # noqa: S603
-        [sys.executable, "-c", "import time; time.sleep(60)", "Xvfb", str(owned)]
+        [  # noqa: S607
+            "bash",
+            "-c",
+            'exec -a "$0" bash -c "$1" -auth "$2"',
+            str(tmp_path / "Xvfb"),
+            "echo ok; while :; do read -r -t 1 _ || :; done",
+            str(owned / "Xauthority"),
+        ],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
     )
     try:
+        assert child.stdout is not None
+        assert child.stdout.readline() == b"ok\n"
+        assert display._xvfb._is_display(child.pid, owned)
         started = time.monotonic()
         display.stop_detached(child.pid, owned)
         elapsed = time.monotonic() - started
