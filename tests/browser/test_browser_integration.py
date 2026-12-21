@@ -59,9 +59,11 @@ async def test_pooled_fetch_contexts_isolate_cookies_and_storage(
                 assert reopened is first
                 assert [cookie["name"] for cookie in await reopened.cookies()] == ["webskrap_test"]
             assert await runtime.close_session(names[0])
-        assert runtime.client._sessions == {}
+        # The last unnamed browser stays warm for the next unnamed fetch.
+        assert len(runtime.client._sessions) == (1 if names[0] is None else 0)
     finally:
         await runtime.close()
+    assert runtime.client._sessions == {}
 
 
 async def test_mcp_protocol_reuses_fetch_sessions_and_keeps_unnamed_calls_isolated(
