@@ -90,6 +90,10 @@ class PrivateNetGuard:
             self.blocked[record] = url
         return verdict is True
 
+    def forget(self) -> None:
+        """Drop every cached host verdict, so the next request looks its host up again."""
+        self._lookups.clear()
+
     async def _verdict(self, url: str) -> bool | None:
         """Return True when public, False when non-public, None when unjudged."""
         try:

@@ -266,6 +266,8 @@ class FetchRuntime:
                                 del pools[other]
                                 retired.append(other)
                         if keep:
+                            if (guard := self.client._sessions[name].guard) is not None:
+                                guard.forget()
                             entry.expiry = asyncio.get_running_loop().call_later(
                                 POOL_IDLE_S, self._expire, name
                             )

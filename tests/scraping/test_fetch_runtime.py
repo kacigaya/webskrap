@@ -10,6 +10,7 @@ from anyio import CancelScope, sleep, sleep_forever
 from webskrap import SessionConfig, WebSkrapSession
 from webskrap.config.profiles import get_profile
 from webskrap.driver.launch import CDPBrowser
+from webskrap.driver.private_net import Isolation, PrivateNetGuard
 from webskrap.errors import ErrorCode, WebSkrapError
 from webskrap.scraping import fetch_runtime as module
 from webskrap.scraping.fetch_runtime import FetchRuntime
@@ -100,6 +101,23 @@ async def test_last_unnamed_browser_stays_warm_then_expires(runtime, monkeypatch
     other.browser.close.assert_awaited_once()
     assert runtime.client._sessions == {}
     assert runtime._transient == {}
+
+
+async def test_warm_browser_forgets_host_verdicts_between_fetches(runtime, monkeypatch) -> None:
+    monkeypatch.setattr(module, "POOL_IDLE_S", 60)
+    config, profile = SessionConfig(), get_profile(None)
+    async with runtime.use(None, config, profile) as first:
+        guard = PrivateNetGuard(Isolation.PAUSE_ALL)
+        runtime.client._sessions[first.name].guard = guard
+        guard._lookups["rebind.example"] = (
+            float("inf"),
+            asyncio.get_running_loop().create_future(),
+        )
+        async with runtime.use(None, config, profile):
+            pass
+        assert "rebind.example" in guard._lookups
+    assert guard._lookups == {}
+    await runtime.close()
 
 
 async def test_dead_warm_browser_is_replaced_and_shutdown_closes_the_warm_one(
