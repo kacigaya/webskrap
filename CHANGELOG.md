@@ -16,13 +16,13 @@ history, so they summarize each release rather than list every change.
   cookies and storage. Only one idle browser is kept.
 - `browser_snapshot` and `browser_find` read element refs from one browser
   reply instead of one request per element. A snapshot of 600 elements sends
-  2 commands instead of 605.
+  5 commands instead of 606.
 - A throwaway browser, or a browser session whose profile is deleted, is
   stopped at once on close instead of after its own shutdown.
-- `FetchResult.markdown()` reuses the tree that `css()` parsed, and Markdown
-  conversion finds the main content in one pass. Treat elements from `css()`
-  as read-only: a change to them now shows in `markdown()`.
-- Browser commands share one isolated world per document. A global that a
+- Markdown conversion finds the main content in one pass instead of four
+  document-wide selector scans.
+- `CDPPage.evaluate()` and browser commands reuse one isolated world per
+  document, separate from the world internal scripts use. A global that a
   script sets there stays until the next navigation.
 - Pages no longer keep response bodies for DevTools, so a raw
   `Network.getResponseBody` call on a WebSkrap page fails.
