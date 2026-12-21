@@ -10,7 +10,7 @@ from pydantic import BaseModel, Field, PrivateAttr, field_validator
 
 from webskrap.config.search import SearchEngine
 from webskrap.driver.text_search import text_window
-from webskrap.scraping.markdown import tree_to_markdown
+from webskrap.scraping.markdown import html_to_markdown
 from webskrap.scraping.markup import Element, parse_html
 
 #: Response headers kept in the shaped CLI/MCP fetch payload. Everything else
@@ -75,8 +75,7 @@ class FetchResult(BaseModel):
         """Return elements of ``text`` that match ``selector``, in document order.
 
         ``text`` is parsed once with :func:`~webskrap.scraping.markup.parse_html`, and
-        the tree is reused until ``text`` changes, also by :meth:`markdown`, so
-        treat the returned elements as read-only. Text from a ``text_only``
+        the tree is reused until ``text`` changes. Text from a ``text_only``
         fetch is not HTML, so query a fetch without it. See
         :mod:`webskrap.scraping.markup` for the supported selectors.
 
@@ -106,11 +105,9 @@ class FetchResult(BaseModel):
             raise ValueError("markdown needs HTML; fetch without text_only")
         key = (self.text, self.final_url, main_content)
         if self._markdown is None or self._markdown[0] != key:
-            parsed = self._document
-            document = parsed[1] if parsed and parsed[0] is self.text else parse_html(self.text)
             self._markdown = (
                 key,
-                tree_to_markdown(document, len(self.text), self.final_url, main_content),
+                html_to_markdown(self.text, base_url=self.final_url, main_content=main_content),
             )
         return self._markdown[1]
 

@@ -78,17 +78,7 @@ def html_to_markdown(html: str, *, base_url: str | None = None, main_content: bo
     does not show it. Links keep only ``http``, ``https`` and ``mailto``
     targets, and images keep only ``http`` and ``https``.
     """
-    return tree_to_markdown(parse_html(html), len(html), base_url, main_content)
-
-
-def tree_to_markdown(
-    document: Element, size: int, base_url: str | None = None, main_content: bool = True
-) -> str:
-    """Convert a tree from ``parse_html`` as :func:`html_to_markdown` does.
-
-    ``size`` is the length of the HTML the tree was parsed from. The tree is
-    only read.
-    """
+    document = parse_html(html)
     base = base_url or ""
     if len(base) > _MAX_URL:
         base = ""
@@ -97,7 +87,7 @@ def tree_to_markdown(
         resolved = _resolve(base, base_element.attrs["href"])
         if resolved is not None and len(resolved) <= _MAX_URL:
             base = resolved
-    converter = _Converter(base, main_content, max(1_000_000, 2 * size))
+    converter = _Converter(base, main_content, max(1_000_000, 2 * len(html)))
     try:
         return _content(body or document, mains, articles, converter, main_content)
     except RecursionError:
