@@ -417,7 +417,10 @@ async def _frame_snapshot(
             )
         if "exceptionDetails" in result:
             raise CDPError("snapshot script failed")
-        items = result["result"]["deepSerializedValue"]["value"]
+        serialized = result["result"].get("deepSerializedValue")
+        if serialized is None:
+            raise CDPError("snapshot needs Chromium's deep serialization")
+        items = serialized["value"]
         text = str(items[0]["value"])
         if pattern is not None:
             text, _ = await matching_snapshot(text, pattern, len(text), keep_frames=True)

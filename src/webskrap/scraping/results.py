@@ -75,7 +75,8 @@ class FetchResult(BaseModel):
         """Return elements of ``text`` that match ``selector``, in document order.
 
         ``text`` is parsed once with :func:`~webskrap.scraping.markup.parse_html`, and
-        the tree is reused until ``text`` changes. Text from a ``text_only``
+        the tree is reused until ``text`` changes, also by :meth:`markdown`, so
+        treat the returned elements as read-only. Text from a ``text_only``
         fetch is not HTML, so query a fetch without it. See
         :mod:`webskrap.scraping.markup` for the supported selectors.
 
