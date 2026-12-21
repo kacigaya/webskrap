@@ -9,6 +9,8 @@ history, so they summarize each release rather than list every change.
 
 ## [Unreleased]
 
+## [4.6.0] - 2026-12-21
+
 ### Added
 
 - Challenges drawn over a page after it loaded are cleared before a human
@@ -34,7 +36,6 @@ history, so they summarize each release rather than list every change.
 
 - A Python session with `solve_cloudflare` or `solve_recaptcha` on now ticks a
   drawn checkbox before its next `human_click` or `human_type`.
-
 - The last unnamed MCP fetch keeps its headless browser open for 30 seconds,
   so the next matching fetch skips the launch. Each fetch still gets its own
   cookies and storage. Only one idle browser is kept.
@@ -1429,7 +1430,8 @@ entries below.
 
 Earlier releases (0.1.0 - 0.4.9) are recorded in the git history and tags only.
 
-[Unreleased]: https://github.com/kacigaya/webskrap/compare/v4.5.0...HEAD
+[Unreleased]: https://github.com/kacigaya/webskrap/compare/v4.6.0...HEAD
+[4.6.0]: https://github.com/kacigaya/webskrap/compare/v4.5.0...v4.6.0
 [4.5.0]: https://github.com/kacigaya/webskrap/compare/v4.4.0...v4.5.0
 [4.4.0]: https://github.com/kacigaya/webskrap/compare/v4.3.0...v4.4.0
 [4.3.0]: https://github.com/kacigaya/webskrap/compare/v4.2.0...v4.3.0
