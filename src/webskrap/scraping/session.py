@@ -16,12 +16,14 @@ from webskrap.browser.consent import SETTLED_PAGE_TIMEOUT_MS
 from webskrap.browser.consent import decline_cookies as _decline_cookies
 from webskrap.challenges import (
     EventRecorder,
+    guarded,
     raise_for_challenge,
     record_documents,
     response_headers,
     response_status,
     settle,
 )
+from webskrap.challenges import clear as clear_challenges
 from webskrap.config.models import ResourcePolicy, SessionConfig, WaitUntil
 from webskrap.config.profile import BrowserProfile
 from webskrap.config.search import SearchEngine
@@ -531,12 +533,7 @@ class WebSkrapSession:
             # the wait survives the interstitial's navigation.
             await _wait_attached(page, "body > *", timeout_s=timeout_s)
             # The same provider check as fetch, before the engine's own markers.
-            solving = {
-                "solve_cloudflare": self.config.solve_cloudflare,
-                "solve_datadome": self.config.solve_datadome,
-                "solve_perimeterx": self.config.solve_perimeterx,
-                "solve_recaptcha": self.config.solve_recaptcha,
-            }
+            solving = self._solving()
             response = await settle(
                 page,
                 documents,
@@ -640,6 +637,12 @@ class WebSkrapSession:
         is checked again after moving the cursor, before pressing the button.
         ``human=False`` clicks at the element's center at once.
 
+        The challenges the ``SessionConfig.solve_*`` flags enable are cleared
+        first; see :meth:`solve_challenges`. A DataDome slider or HUMAN Press &
+        Hold covering the page is also looked for when the click point is
+        covered. After one is solved the click is not made: ``challenge_solved``
+        is raised so the caller repeats the action whose request was refused.
+
         Args:
             page: Page from :meth:`new_page`.
             selector: CSS selector or snapshot ref (``e12``) of one element.
@@ -652,16 +655,22 @@ class WebSkrapSession:
             WebSkrapError: If the session is closed, the selector matches more
                 than one element or the element is covered (``usage``), or it
                 does not become visible and enabled in time (``timeout``).
+                With a ``solve_*`` flag, ``challenge_solved`` after a cover
+                was solved, and ``blocked`` when a challenge did not clear.
         """
         self._ensure_open()
         if click_count not in (1, 2):
             raise WebSkrapError("click_count must be 1 or 2", code=ErrorCode.USAGE)
-        with _PageTimeout(page, timeout):
+
+        async def act() -> None:
             if human:
                 action = "dblclick" if click_count == 2 else "click"
                 await cdp_dom.element_action(page, action, selector, [])
             else:
                 await cdp_dom.instant_click(page, selector, click_count=click_count)
+
+        with _PageTimeout(page, timeout):
+            await guarded(page, act, self._solving())
 
     async def human_type(
         self, page: CDPPage, selector: str, text: str, *, timeout: float | None = None
@@ -669,7 +678,8 @@ class WebSkrapSession:
         """Click into ``selector`` and type ``text`` with human keystroke timing.
 
         Keys are held 30 to 90 ms and spaced 40 to 160 ms, with an occasional
-        longer pause. ``timeout`` is in milliseconds, as for :meth:`human_click`.
+        longer pause. ``timeout`` is in milliseconds, as for :meth:`human_click`,
+        which also describes the ``solve_*`` handling.
 
         Raises:
             WebSkrapError: If the session is closed or the field cannot be
@@ -677,7 +687,41 @@ class WebSkrapSession:
         """
         self._ensure_open()
         with _PageTimeout(page, timeout):
-            await cdp_dom.element_action(page, "type", selector, [text])
+            await guarded(
+                page,
+                lambda: cdp_dom.element_action(page, "type", selector, [text]),
+                self._solving(),
+            )
+
+    async def solve_challenges(self, page: CDPPage) -> bool:
+        """Solve the challenges the ``SessionConfig.solve_*`` flags enable on ``page``.
+
+        For pages that changed after they loaded. ``solve_datadome`` and
+        ``solve_perimeterx`` solve DataDome's slider and HUMAN's Press & Hold
+        drawn over the page after a refused request. ``solve_cloudflare`` and
+        ``solve_recaptcha`` tick a drawn Turnstile, reCAPTCHA or hCaptcha
+        checkbox. Costs one lookup per enabled flag when nothing is drawn;
+        ``solve_perimeterx`` reads the whole DOM, so it grows with the page.
+        :meth:`human_click` and :meth:`human_type` call it themselves.
+
+        Returns:
+            True when a slider or Press & Hold was solved. The request it
+            refused was not replayed: repeat the action that triggered it.
+
+        Raises:
+            WebSkrapError: ``blocked`` when a challenge did not clear in time,
+                or an image challenge opened.
+        """
+        self._ensure_open()
+        return await clear_challenges(page, self._solving())
+
+    def _solving(self) -> dict[str, bool]:
+        return {
+            "solve_cloudflare": self.config.solve_cloudflare,
+            "solve_datadome": self.config.solve_datadome,
+            "solve_perimeterx": self.config.solve_perimeterx,
+            "solve_recaptcha": self.config.solve_recaptcha,
+        }
 
     async def close(self) -> None:
         """Release the owned browser context or the entire browser and display.

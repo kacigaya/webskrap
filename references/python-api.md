@@ -117,6 +117,19 @@ checkbox on a 403, 429 or 503 page. For a checkbox inside a form,
 `await browser_session.solve_captcha(page)` clicks it and returns
 `captcha.state`. Use them responsibly.
 
+The same flags apply to pages that changed after they loaded. `human_click` and
+`human_type` first clear what is drawn over the page: with `solve_datadome` a
+DataDome slider and with `solve_perimeterx` HUMAN's Press & Hold, checked again
+when the click point is covered. Those solves raise `ErrorCode.CHALLENGE_SOLVED`
+(exit 13) without performing the action, because the refused request is not
+replayed: repeat the triggering action, then this one. With `solve_cloudflare`
+or `solve_recaptcha` a drawn checkbox is ticked and the action then runs. An
+image challenge raises `blocked`. Each enabled flag costs one lookup when nothing
+is drawn; `solve_perimeterx` reads the whole DOM, so it grows with the page. Each
+challenge found can wait up to 60 seconds beyond the action timeout.
+`await session.solve_challenges(page)` runs the same checks at the caller's own
+points and returns `True` when it solved a slider or Press & Hold.
+
 Link collection is opt-in with `include_links=True` and capped by `max_links`.
 Links resolve against the final URL. Duplicate and `javascript:` targets are
 dropped. `links_total` is the count before the cap. Links are collected with

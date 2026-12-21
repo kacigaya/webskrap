@@ -102,6 +102,24 @@ DataDome also scores the gesture. A hard block has no slider and stays
 `blocked`. Headed and `virtual_display` browsers passed in live runs. A headless
 browser can get the hard block instead.
 
+### Challenges drawn after the page loaded
+
+A challenge can be drawn over a single-page app after one of its background
+requests was refused. `browser_interact`, `human_click` and `human_type` clear
+it when the matching flag is on, and again when the click point is covered:
+
+- `solve_datadome` drags DataDome's slider, and `solve_perimeterx` holds HUMAN's
+  Press & Hold. The action is then skipped with `challenge_solved` (exit 13),
+  since the refused request is not replayed: repeat the triggering action.
+- `solve_cloudflare` and `solve_recaptcha` tick a drawn Turnstile, reCAPTCHA or
+  hCaptcha checkbox, and the action runs. An image challenge stays `blocked`.
+
+Each enabled flag costs one lookup when nothing is drawn; `solve_perimeterx`
+reads the whole DOM, so it grows with the page. Each challenge found can wait up
+to 60 seconds beyond the action timeout. Live runs cleared the Turnstile, reCAPTCHA
+and hCaptcha test keys on a form page; the DataDome and HUMAN covers were tested
+offline only.
+
 ### HUMAN Press & Hold
 
 `solve_perimeterx=True` (CLI `--solve-perimeterx`) handles the Press & Hold

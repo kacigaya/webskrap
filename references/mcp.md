@@ -103,6 +103,11 @@ page script.
 
 A known challenge or block page arrives as a `blocked` tool error, including
 pages served with HTTP 200. Blocks and challenges get different hints.
+With `solve_datadome=true` or `solve_perimeterx=true`, `browser_interact` may return
+`challenge_solved` (exit 13) after it cleared a slider or Press & Hold drawn over
+the page: repeat the action that triggered the refused request, then this one.
+With `solve_cloudflare=true` or `solve_recaptcha=true` it ticks a drawn checkbox and
+then performs the action.
 `crawl` instead reports failed pages in `pages[].error`, including `blocked`
 and `private_network`.
 `browser_goto` reports the same check in its `blocked` key instead of failing. Ordinary HTTP error pages return

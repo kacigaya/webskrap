@@ -14,6 +14,7 @@ from time import monotonic
 from typing import Any, TypeVar
 
 from webskrap.browser import actions, browser_session, live_view
+from webskrap.challenges import guarded
 from webskrap.config.models import GpuBackend
 from webskrap.config.parsing import (
     parse_element_state,
@@ -176,6 +177,7 @@ async def browser_open(
             person and wait up to 60 s for the real page. Use responsibly.
         solve_datadome: With url, drag DataDome's slider CAPTCHA like a
             person and wait up to 60 s for the real page. Use responsibly.
+            Challenges drawn later over the page are cleared by browser_interact's solve_* flags.
         solve_perimeterx: With url, hold HUMAN's (PerimeterX) Press & Hold
             button like a person and wait up to 60 s for the real page. Use
             responsibly.
@@ -299,7 +301,8 @@ async def browser_goto(
             responsibly.
         solve_datadome: Drag DataDome's slider CAPTCHA like a person and
             wait up to 60 s beyond timeout_ms for the real page. Use
-            responsibly.
+            responsibly. Challenges drawn later over the page are cleared by
+            browser_interact's solve_* flags.
         solve_perimeterx: Hold HUMAN's (PerimeterX) Press & Hold button like
             a person and wait up to 60 s beyond timeout_ms for the real page.
             Use responsibly.
@@ -454,8 +457,20 @@ async def browser_interact(
     values: list[str] | None = None,
     session: str = "default",
     timeout_ms: float = 10_000,
+    solve_cloudflare: bool = False,
+    solve_datadome: bool = False,
+    solve_perimeterx: bool = False,
+    solve_recaptcha: bool = False,
 ) -> dict[str, Any]:
     """Interact with an element on the session's current page.
+
+    The solve_* flags clear challenges drawn after the page loaded, before
+    acting, waiting up to 60 s per challenge beyond timeout_ms. A DataDome slider or HUMAN
+    Press & Hold covering the page is also looked for when the click point is
+    covered. After one is solved the action is skipped with challenge_solved:
+    the request it refused was not replayed, so repeat the action that
+    triggered it. A Turnstile, reCAPTCHA or hCaptcha checkbox is ticked and
+    the action runs. Use responsibly.
 
     Args:
         action: click, dblclick, hover, check, uncheck, fill, type, or select.
@@ -464,13 +479,27 @@ async def browser_interact(
             exactly one for fill/type, one or more for select.
         session: Browser session name.
         timeout_ms: Action timeout in milliseconds.
+        solve_cloudflare: Click a drawn Turnstile checkbox like a person.
+        solve_datadome: Drag a DataDome slider covering the page like a person.
+        solve_perimeterx: Hold a HUMAN Press & Hold covering the page like a
+            person.
+        solve_recaptcha: Click a drawn reCAPTCHA v2 or hCaptcha checkbox like a
+            person.
     """
     resolved_values = values or []
+    solving = {
+        "solve_cloudflare": solve_cloudflare,
+        "solve_datadome": solve_datadome,
+        "solve_perimeterx": solve_perimeterx,
+        "solve_recaptcha": solve_recaptcha,
+    }
     with _tool_errors():
         actions.element_arguments(action, resolved_values)
 
     async def run(page: CDPPage) -> dict[str, Any]:
-        await actions.element_action(page, action, target, resolved_values)
+        await guarded(
+            page, lambda: actions.element_action(page, action, target, resolved_values), solving
+        )
         return await actions.page_state(page)
 
     return await _browser_action(session, run, timeout_ms)

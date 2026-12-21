@@ -42,6 +42,8 @@ class ErrorCode(StrEnum):
     BLOCKED = "blocked"
     #: A navigation hop reached a private or local address, which MCP tools refuse.
     PRIVATE_NETWORK = "private_network"
+    #: A challenge drawn over the page was solved; the request it refused was not replayed.
+    CHALLENGE_SOLVED = "challenge_solved"
     #: Anything not yet classified.
     INTERNAL = "internal"
 
@@ -89,6 +91,10 @@ RECOVERY_HINTS: dict[ErrorCode, str] = {
         "The page redirected or navigated to a private or local address, which MCP tools "
         "block. Use a public URL, or set WEBSKRAP_ALLOW_PRIVATE_NET=1 on the server to allow it."
     ),
+    ErrorCode.CHALLENGE_SOLVED: (
+        "A DataDome slider or HUMAN Press & Hold covered the page and was solved. The request "
+        "it refused was not replayed: repeat the action that triggered it, then this one."
+    ),
     ErrorCode.INTERNAL: "Unexpected failure. Re-run with `webskrap doctor` to check the install.",
 }
 
@@ -108,6 +114,7 @@ EXIT_CODES: dict[ErrorCode, int] = {
     ErrorCode.PATH_REJECTED: 10,
     ErrorCode.BLOCKED: 11,
     ErrorCode.PRIVATE_NETWORK: 12,
+    ErrorCode.CHALLENGE_SOLVED: 13,
 }
 
 # Lowercased substrings that identify a failure whose raise site did not set a

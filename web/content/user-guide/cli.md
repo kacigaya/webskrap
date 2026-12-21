@@ -327,6 +327,10 @@ curved path, and hold the button for 60-140 ms. `type` clicks into the field and
 types with human keystroke timing. Both refuse a target covered by another
 element. They are slower than mechanical input on purpose (see
 [Humanizer](/docs/user-guide/humanizer/)). `fill` still sets a value at once.
+Each element command takes the four `--solve-*` flags. They clear a challenge
+drawn over the page before the action: a slider or Press & Hold returns exit 13
+(`challenge_solved`), so repeat the triggering action; a drawn checkbox is ticked
+and the action runs. See [Stealth](/docs/user-guide/stealth/#challenges-drawn-after-the-page-loaded).
 
 Navigate with `goto`, `back`, `forward` and `reload`. `press` sends a key to the
 page, and `eval` runs JavaScript and prints the JSON result. All commands take
@@ -347,6 +351,7 @@ status names the kind of failure, and JSON carries the same name in `code`:
 | 10   | `path_rejected`       |
 | 11   | `blocked`             |
 | 12   | `private_network`     |
+| 13   | `challenge_solved`    |
 
 `open URL` and `goto` take `--decline-cookies` and the four `--solve-*` flags.
 For a checkbox inside a form, `webskrap browser solve-captcha` clicks it and
