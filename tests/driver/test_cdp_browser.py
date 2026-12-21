@@ -218,15 +218,18 @@ async def test_port_transport_attaches_over_websocket(server: str, sandbox_suppo
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="the debugging pipe is POSIX only")
-@pytest.mark.parametrize("persistent", [False, True])
+@pytest.mark.parametrize("kept", [None, "user_data_dir", "launch_arg"])
 async def test_close_kills_a_throwaway_browser_and_asks_a_persistent_one(
-    sandbox_supported: bool, tmp_path: Path, persistent: bool
+    sandbox_supported: bool, tmp_path: Path, kept: str | None
 ) -> None:
-    profile = tmp_path / "profile" if persistent else None
+    profile = tmp_path / "profile" if kept else None
+    args = [] if sandbox_supported else ["--no-sandbox"]
+    if kept == "launch_arg":
+        args.append(f"--user-data-dir={profile}")
     browser = await launch(
         find_executable("chromium"),
-        args=[] if sandbox_supported else ["--no-sandbox"],
-        user_data_dir=profile,
+        args=args,
+        user_data_dir=profile if kept == "user_data_dir" else None,
     )
     sent: list[str] = []
     send = browser.connection.send
@@ -237,7 +240,7 @@ async def test_close_kills_a_throwaway_browser_and_asks_a_persistent_one(
 
     browser.connection.send = recording  # type: ignore[method-assign]
     await browser.close()
-    assert ("Browser.close" in sent) is persistent
+    assert ("Browser.close" in sent) is (kept is not None)
     assert not browser.temp_dir.exists()
     if profile is not None:
         assert (profile / "Local State").is_file()

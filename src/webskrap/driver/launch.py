@@ -249,6 +249,7 @@ async def launch(
     profile.mkdir(parents=True, exist_ok=True)
     log_path = temp_dir / "browser.log"
     channel_flag = "--remote-debugging-pipe" if transport == "pipe" else "--remote-debugging-port=0"
+    args = list(args)
     command = [str(executable), channel_flag, *base_args(profile), *args]
     if headless:
         command.append("--headless")
@@ -269,7 +270,10 @@ async def launch(
             raise WebSkrapError(msg, code=ErrorCode.BROWSER_LAUNCH) from exc
         raise
     browser.product = str(version.get("product", ""))
-    browser.ephemeral = user_data_dir is None
+    # A caller's own profile or log flag outlives the browser, so it must exit cleanly.
+    browser.ephemeral = user_data_dir is None and not any(
+        arg.startswith(("--user-data-dir", "--log-net-log", "--log-file")) for arg in args
+    )
     return browser
 
 
