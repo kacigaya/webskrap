@@ -9,6 +9,11 @@ history, so they summarize each release rather than list every change.
 
 ## [Unreleased]
 
+### Fixed
+
+- A fetch or `new_page` cancelled while Chromium was creating its tab left the
+  tab open until the browser closed, at about 6 MB each.
+
 ## [4.6.0] - 2026-12-21
 
 ### Added
