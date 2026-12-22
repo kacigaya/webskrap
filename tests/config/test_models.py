@@ -373,19 +373,25 @@ def test_reduce_fingerprint_surface_adds_chromium_flags() -> None:
 
     args = config.browser_args()
 
-    assert "--disable-webgl" in args
+    assert _gl_args(config) == ["--disable-gpu", "--disable-software-rasterizer"]
     assert "--disable-reading-from-canvas" in args
+
+
+def test_reduce_fingerprint_surface_wins_over_the_mesa_renderer() -> None:
+    config = SessionConfig(reduce_fingerprint_surface=True, gpu="mesa")
+
+    assert _gl_args(config) == ["--disable-gpu", "--disable-software-rasterizer"]
 
 
 def test_reduce_fingerprint_surface_respects_user_launch_args() -> None:
     config = SessionConfig(
         reduce_fingerprint_surface=True,
-        launch_args=["--disable-webgl", "--disable-reading-from-canvas"],
+        launch_args=["--disable-gpu", "--disable-reading-from-canvas"],
     )
 
     args = config.browser_args()
 
-    assert args.count("--disable-webgl") == 1
+    assert args.count("--disable-gpu") == 1
     assert args.count("--disable-reading-from-canvas") == 1
 
 
@@ -649,7 +655,16 @@ def _gl_args(config: SessionConfig) -> list[str]:
     return [
         a
         for a in config.browser_args()
-        if a.startswith(("--use-gl", "--use-angle", "--ignore-gpu", "--enable-unsafe-swift"))
+        if a.startswith(
+            (
+                "--use-gl",
+                "--use-angle",
+                "--ignore-gpu",
+                "--enable-unsafe-swift",
+                "--disable-gpu",
+                "--disable-software",
+            )
+        )
     ]
 
 
@@ -670,6 +685,75 @@ def test_gpu_mesa_renders_through_lavapipe(virtual_display: bool) -> None:
     config = SessionConfig(gpu="mesa", virtual_display=virtual_display)
 
     assert _gl_args(config) == ["--use-gl=angle", "--use-angle=vulkan", "--ignore-gpu-blocklist"]
+
+
+def test_gpu_off_disables_the_gpu_once() -> None:
+    flags = ["--disable-gpu", "--disable-software-rasterizer"]
+
+    assert _gl_args(SessionConfig(gpu="off")) == flags
+    assert sorted(_gl_args(SessionConfig(gpu="off", launch_args=["--disable-gpu"]))) == flags
+
+
+@pytest.mark.parametrize(
+    "flag",
+    [
+        "--use-gl=angle",
+        "--use-angle=gl",
+        "--ignore-gpu-blocklist",
+        "--enable-unsafe-swiftshader",
+    ],
+)
+def test_caller_choosing_a_renderer_keeps_webgl(flag: str) -> None:
+    args = SessionConfig(gpu="off", launch_args=[flag]).browser_args()
+
+    assert flag in args
+    assert "--disable-gpu" not in args
+
+
+def test_linux_virtual_display_reserves_a_panel_beside_the_window(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(sys, "platform", "linux")
+    for index in range(20):
+        config = SessionConfig(virtual_display=True, user_data_dir=Path(f"/profiles/{index}"))
+        left, top, width, height = config.virtual_work_area()
+        window_width, window_height, x, y = _window_in_work_area(config.browser_args(), 1920, 1080)
+
+        assert (width, height) != (1920, 1080)
+        assert left <= x and x + window_width <= left + width
+        assert top <= y and y + window_height <= top + height
+
+
+@pytest.mark.parametrize("flag", ["--window-size=1920,1080", "--window-position=0,0"])
+def test_window_placed_by_the_caller_leaves_no_panel_to_cover(
+    monkeypatch: pytest.MonkeyPatch, flag: str
+) -> None:
+    monkeypatch.setattr(sys, "platform", "linux")
+
+    config = SessionConfig(virtual_display=True, launch_args=[flag])
+
+    assert config.virtual_work_area() == (0, 0, 1920, 1080)
+
+
+def test_virtual_work_area_is_in_physical_pixels(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(sys, "platform", "linux")
+    plain, scaled = (
+        SessionConfig(
+            virtual_display=True, user_data_dir=Path("/profiles/a"), device_scale_factor=scale
+        ).virtual_work_area()
+        for scale in (None, 2)
+    )
+
+    assert scaled == tuple(2 * value for value in plain)
+
+
+@pytest.mark.parametrize("platform", ["darwin", "win32"])
+def test_other_systems_keep_their_own_work_area(
+    monkeypatch: pytest.MonkeyPatch, platform: str
+) -> None:
+    monkeypatch.setattr(sys, "platform", platform)
+
+    assert SessionConfig(virtual_display=True).virtual_work_area() == (0, 0, 1920, 1080)
 
 
 def test_caller_gl_flags_win_over_gpu() -> None:

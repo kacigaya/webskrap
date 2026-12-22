@@ -288,6 +288,32 @@ async def select_tab(
     return _listing(directory, tabs)
 
 
+async def replace_startup_tab(connection: CDPConnection) -> None:
+    """Open a blank tab and close the blank one Chromium started with.
+
+    Chromium shows its unsupported-flag warning bar on the startup tab only.
+    The bar takes 56 pixels from ``innerHeight``, which pages can measure.
+    """
+    listed = (await connection.send("Target.getTargets"))["targetInfos"]
+    await connection.send("Target.createTarget", {"url": "about:blank"})
+    for info in listed:
+        if info["type"] == "page" and info["url"] == "about:blank":
+            await _close_target(connection, info["targetId"])
+
+
+async def _close_target(connection: CDPConnection, target: str) -> None:
+    await connection.send("Target.closeTarget", {"targetId": target})
+
+    # The target can stay listed for a moment after closeTarget returns, and
+    # the next command would then pick the closed tab as current and fail.
+    async def gone() -> bool:
+        listed = await connection.send("Target.getTargets")
+        return all(info["targetId"] != target for info in listed["targetInfos"])
+
+    with suppress(WebSkrapError):
+        await poll(gone, CLOSE_TAB_TIMEOUT_MS, "the closed tab to go away")
+
+
 async def close_tab(
     connection: CDPConnection, directory: Path, index: int | None
 ) -> list[dict[str, Any]]:
@@ -305,16 +331,7 @@ async def close_tab(
             return []
     else:
         target = _tab_at(tabs, index)
-    await connection.send("Target.closeTarget", {"targetId": target})
-
-    # The target can stay listed for a moment after closeTarget returns, and
-    # the next command would then pick the closed tab as current and fail.
-    async def gone() -> bool:
-        listed = await connection.send("Target.getTargets")
-        return all(info["targetId"] != target for info in listed["targetInfos"])
-
-    with suppress(WebSkrapError):
-        await poll(gone, CLOSE_TAB_TIMEOUT_MS, "the closed tab to go away")
+    await _close_target(connection, target)
     left = [tab for tab in tabs if tab["targetId"] != target]
     _ordered_pages(directory / PAGE_ORDER_FILE, [tab["targetId"] for tab in left])
     return _listing(directory, left)

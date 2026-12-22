@@ -133,6 +133,21 @@ def gesture(monkeypatch: pytest.MonkeyPatch) -> dict[str, AsyncMock]:
     return mocks
 
 
+async def test_wander_stops_on_whole_pixels(monkeypatch) -> None:
+    travel = AsyncMock()
+    monkeypatch.setattr(turnstile.cdp_dom, "travel", travel)
+    monkeypatch.setattr(turnstile, "uniform", lambda low, high: (low + high) / 2 if low > 1 else 0)
+    page = MagicMock(spec=CDPPage)
+    page.send = AsyncMock(
+        return_value={"cssLayoutViewport": {"clientWidth": 1001, "clientHeight": 701}}
+    )
+
+    await turnstile.wander(page, 0.01)
+
+    points = [call.args[1:] for call in travel.await_args_list]
+    assert points and all(isinstance(value, int) for point in points for value in point)
+
+
 async def test_step_wanders_once_then_clicks_on_schedule(gesture) -> None:
     checkbox = Checkbox(MagicMock(spec=CDPPage))
     await checkbox.step()

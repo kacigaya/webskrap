@@ -146,9 +146,13 @@ async def _hold(page: CDPPage, button: Box, spans: int) -> None:
         end = time.monotonic() + MAX_HOLD_S
         while time.monotonic() < end:
             await asyncio.sleep(uniform(0.08, 0.25))
-            px = min(max(px + uniform(-1.5, 1.5), x - 6), x + 6)
-            py = min(max(py + uniform(-1.0, 1.0), y - 4), y + 4)
-            await drag(page, px, py)
+            point = (
+                min(max(px + round(uniform(-1.5, 1.5)), x - 6), x + 6),
+                min(max(py + round(uniform(-1.0, 1.0)), y - 4), y + 4),
+            )
+            if point != (px, py):
+                px, py = point
+                await drag(page, px, py)
             now = await measure(page)
             if now is None or now[1] > spans:
                 await asyncio.sleep(uniform(0.2, 0.6))

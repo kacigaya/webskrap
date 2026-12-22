@@ -13,15 +13,34 @@ history, so they summarize each release rather than list every change.
 
 - `WebSkrapClient(share_browser=True)` runs compatible headless sessions as
   separate contexts of one Chromium. Off by default.
+- `gpu="off"` (CLI `--gpu off`, MCP `gpu`) turns WebGL off on every canvas and
+  in workers, with `--disable-gpu` and `--disable-software-rasterizer`.
 
 ### Changed
 
+- Under `virtual_display` on Linux without a GPU, the default `gpu="auto"` now
+  launches as `off` instead of `mesa`. Pages that need WebGL there must ask for
+  `gpu="mesa"`. GPUs built into ARM chips now count as a GPU.
+- `reduce_fingerprint_surface` turns WebGL off as `gpu="off"` does. Its
+  `--disable-webgl` left WebGL on for `OffscreenCanvas` and workers. It wins over
+  `gpu`.
+- A Linux virtual display reserves a desktop panel, so `screen.availHeight` or
+  `screen.availWidth` is smaller than the screen. It matched the screen before.
+- `human_click` and other cursor paths move in whole pixels, 4 to 8 ms apart,
+  without waiting for the page to handle each move. The challenge gestures use
+  whole pixels too.
 - Named and unnamed headless MCP fetches with the same settings now share one
   Chromium, each with its own context. They used two before. A browser crash
   now affects both kinds.
 
 ### Fixed
 
+- Capitals and symbols such as `@` are typed with Shift held, by `human_type`,
+  `type` and `press`. Pages saw the character without the modifier before.
+- Human scrolling sends whole wheel notches. Its `deltaY` did not match the
+  event's `wheelDelta` before.
+- Browser sessions with a window no longer use the startup tab, whose
+  unsupported-flag warning bar made the page 56 pixels shorter.
 - A fetch or `new_page` cancelled while Chromium was creating its tab left the
   tab open until the browser closed, at about 7 MB each.
 

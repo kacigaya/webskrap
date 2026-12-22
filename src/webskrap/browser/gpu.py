@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import os
 import sys
-from contextlib import suppress
 from pathlib import Path
 
 from webskrap.config.models import GpuBackend
@@ -34,35 +33,48 @@ def lavapipe_available() -> bool:
 
 
 DRM_CLASS_DIR = Path("/sys/class/drm")
+DRI_DEVICE_DIR = Path("/dev/dri")
 NVIDIA_DEVICE = Path("/dev/nvidia0")
-HARDWARE_GPU_VENDORS = frozenset({"0x8086", "0x1002", "0x10de"})
+#: Kernel drivers whose render node is a virtual machine's or a test device.
+VIRTUAL_GPU_DRIVERS = frozenset(
+    {"virtio-pci", "virtio_gpu", "vmwgfx", "vboxvideo", "qxl", "vgem", "faux_driver"}
+)
 
 
 def hardware_gpu_available() -> bool:
-    """True when an Intel, AMD or NVIDIA GPU is present on this Linux host."""
+    """True when this process can use a GPU: PCI, or part of an ARM chip.
+
+    Judged by the driver of each render node, since the GPU of an ARM chip
+    has no PCI vendor to read. A container sees the host's nodes in sysfs, so
+    the device must also be there and open to this user.
+    """
     if NVIDIA_DEVICE.exists():
         return True
     for node in DRM_CLASS_DIR.glob("renderD*"):
-        with suppress(OSError):
-            if (node / "device" / "vendor").read_text().strip() in HARDWARE_GPU_VENDORS:
-                return True
+        driver = node / "device" / "driver"
+        if (
+            driver.exists()
+            and driver.resolve().name not in VIRTUAL_GPU_DRIVERS
+            and os.access(DRI_DEVICE_DIR / node.name, os.R_OK | os.W_OK)
+        ):
+            return True
     return False
 
 
 def effective_gpu(gpu: GpuBackend, *, virtual_display: bool) -> GpuBackend:
     """Return the GL backend a launch uses for the requested ``gpu``.
 
-    Headed Chrome on a GPU-less host has no WebGL, so ``auto`` under a
-    virtual display becomes ``mesa`` when lavapipe is installed and no
-    hardware GPU is found.
+    Headed Chrome on a GPU-less Linux host has no WebGL, but its error names
+    the software renderer, so ``auto`` under a virtual display becomes
+    ``off`` there.
     """
     if (
         gpu is GpuBackend.AUTO
         and virtual_display
-        and lavapipe_available()
+        and sys.platform.startswith("linux")
         and not hardware_gpu_available()
     ):
-        return GpuBackend.MESA
+        return GpuBackend.OFF
     return gpu
 
 

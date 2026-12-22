@@ -100,7 +100,7 @@ async def test_measure_counts_the_parts_that_span_the_drawn_button() -> None:
 
 
 async def test_hold_presses_trembles_and_releases_when_the_fill_completes(monkeypatch) -> None:
-    monkeypatch.setattr(perimeterx, "uniform", lambda low, _high: low / 100)
+    monkeypatch.setattr(perimeterx, "uniform", lambda low, _high: low if low < 0 else 0)
     monkeypatch.setattr(perimeterx.cdp_dom, "travel", AsyncMock())
     monkeypatch.setattr(
         perimeterx, "measure", AsyncMock(side_effect=[(BUTTON, 1), (BUTTON, 1), (BUTTON, 2)])
@@ -118,12 +118,14 @@ async def test_hold_presses_trembles_and_releases_when_the_fill_completes(monkey
     ]
     x, y = events[0]["x"], events[0]["y"]
     assert all(abs(e["x"] - x) <= 6 and abs(e["y"] - y) <= 4 for e in events[1:])
+    assert all(isinstance(e["x"], int) and isinstance(e["y"], int) for e in events)
     assert all(event["buttons"] == 1 for event in events[:-1])
     assert (events[-1]["x"], events[-1]["y"]) == page.pointer == (events[-2]["x"], events[-2]["y"])
 
 
 async def test_hold_lets_go_at_its_cap_or_when_the_page_navigates(monkeypatch) -> None:
     monkeypatch.setattr(perimeterx, "MAX_HOLD_S", 0.2)
+    monkeypatch.setattr(perimeterx, "uniform", lambda low, _high: low)
     monkeypatch.setattr(perimeterx.cdp_dom, "travel", AsyncMock())
     monkeypatch.setattr(perimeterx, "measure", AsyncMock(return_value=(BUTTON, 1)))
     page = MagicMock(spec=CDPPage)

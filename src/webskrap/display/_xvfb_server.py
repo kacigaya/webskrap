@@ -1,9 +1,10 @@
 """The helper process that owns one temporary Linux Xvfb.
 
 Imported by ``webskrap.display`` for its launch and sweep functions, and run as
-a script, ``python -I -S _xvfb_server.py EXECUTABLE WIDTH HEIGHT OWNER_PID``,
-to keep a temporary display alive only while its owner lives. Standard library
-only: the script runs without the package on ``sys.path``.
+a script, ``python -I -S _xvfb_server.py EXECUTABLE WIDTH HEIGHT OWNER_PID
+[X Y WIDTH HEIGHT]`` (the last four are the work area), to keep a temporary
+display alive only while its owner lives. Standard library only: the script runs
+without the package on ``sys.path``.
 """
 
 from __future__ import annotations
@@ -15,6 +16,7 @@ import secrets
 import select
 import shutil
 import signal
+import socket
 import stat
 import struct
 import subprocess  # nosec B404  # noqa: S404 - fixed argv for Xvfb, never a shell
@@ -58,10 +60,14 @@ def launch(
     width: int,
     height: int,
     *,
+    work_area: tuple[int, ...] | None = None,
     die_with_parent: bool = False,
     owner_gone: Callable[[], bool] | None = None,
 ) -> tuple[subprocess.Popen[bytes], int, Path]:
-    """Start a private Xvfb; return (process, display number, cookie directory)."""
+    """Start a private Xvfb; return (process, display number, cookie directory).
+
+    ``work_area`` is the x, y, width and height a desktop panel leaves free.
+    """
     if sys.platform == "win32":
         raise LaunchError(_UNSUPPORTED)
     if owner_gone is not None and owner_gone():
@@ -78,7 +84,8 @@ def launch(
             0o600,
         )
         fcntl.flock(lock_fd, fcntl.LOCK_EX)
-        write_cookie_file(directory / "Xauthority", secrets.token_bytes(16))
+        cookie = secrets.token_bytes(16)
+        write_cookie_file(directory / "Xauthority", cookie)
         read_fd, write_fd = os.pipe()
         process = _spawn(executable, width, height, directory, (write_fd, lock_fd), die_with_parent)
         os.close(write_fd)
@@ -86,6 +93,8 @@ def launch(
         os.close(lock_fd)
         lock_fd = -1
         number = _read_display_number(read_fd, process, owner_gone)
+        if work_area:
+            _set_work_area(process.pid, number, cookie, work_area)
     except BaseException:
         if process is None or terminate(process):
             shutil.rmtree(directory, ignore_errors=True)
@@ -127,6 +136,7 @@ def _spawn(
                     str(directory / "Xauthority"),
                     "-nolisten",
                     "tcp",
+                    "-noreset",
                     # No -terminate: it would let any local user stop the
                     # server with one refused connection attempt.
                 ],
@@ -253,6 +263,68 @@ def _read_display_number(
     raise LaunchError(msg)
 
 
+def _set_work_area(pid: int, number: int, cookie: bytes, work_area: tuple[int, ...]) -> None:
+    """Set ``_NET_WORKAREA`` on the root window, as a desktop with a panel does.
+
+    Chromium reads ``screen.availHeight`` and its siblings from it. Spoken over
+    the X11 protocol, since xprop may be missing and Xlib exits the calling
+    process on a lost connection. Xvfb needs ``-noreset`` to remember the
+    property once this connection closes. Another user can own
+    ``/tmp/.X11-unix``, so the cookie goes only to a socket held by ``pid``.
+    """
+    if sys.platform != "linux":
+        raise LaunchError(_UNSUPPORTED)
+
+    def read(size: int) -> bytes:
+        data = b""
+        while len(data) < size:
+            chunk = connection.recv(size - len(data))
+            if not chunk:
+                raise ConnectionError("connection closed")
+            data += chunk
+        return data
+
+    def reply() -> bytes:
+        answer = read(32)
+        if answer[0] != 1:
+            raise ConnectionError(f"X error {answer[1]}")
+        return answer
+
+    protocol, name = b"MIT-MAGIC-COOKIE-1", b"_NET_WORKAREA"
+    try:
+        with socket.socket(socket.AF_UNIX) as connection:
+            connection.settimeout(START_TIMEOUT_S)
+            path = f"/tmp/.X11-unix/X{number}"  # nosec B108  # noqa: S108 - X11's fixed path
+            try:
+                connection.connect(f"\0{path}")
+            except OSError:
+                connection.connect(path)
+            peer = connection.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12)
+            if struct.unpack("3i", peer)[0] != pid:
+                raise ConnectionError("another process holds the display socket")
+            connection.sendall(
+                struct.pack("<2sHHHH2x", b"l", 11, 0, len(protocol), len(cookie))
+                + protocol.ljust(20, b"\0")
+                + cookie
+            )
+            status, words = struct.unpack("<B5xH", read(8))
+            setup = read(4 * words)
+            if status != 1:
+                raise ConnectionError("connection refused")
+            vendor_length, formats = struct.unpack_from("<16xH3xB", setup)
+            root = setup[32 + (vendor_length + 3) // 4 * 4 + 8 * formats :][:4]
+            connection.sendall(struct.pack("<2H H2x16s", 16, 6, len(name), name))
+            atom = reply()[8:12]
+            connection.sendall(
+                struct.pack("<2H4s4sIB3xI4I", 18, 10, root, atom, 6, 32, 4, *work_area)
+                + struct.pack("<2H", 43, 1)
+            )
+            reply()
+    except (OSError, struct.error) as exc:
+        msg = f"Xvfb did not take the work area: {exc}"
+        raise LaunchError(msg) from exc
+
+
 def _report(message: dict[str, object]) -> None:
     """Write one JSON line to stdout; a closed pipe means the owner is gone."""
     with suppress(OSError):
@@ -281,7 +353,12 @@ def main(argv: list[str]) -> int:
 
     try:
         process, number, directory = launch(
-            executable, width, height, die_with_parent=True, owner_gone=owner_gone
+            executable,
+            width,
+            height,
+            work_area=tuple(int(value) for value in argv[4:]),
+            die_with_parent=True,
+            owner_gone=owner_gone,
         )
     except Exception as exc:
         _report({"error": str(exc)})

@@ -244,7 +244,8 @@ def launch_browser(
         fake_media_devices: Supply a synthetic camera and microphone.
         virtual_display: Run headed on the display in ``display_env`` when
             ``headless`` is set; the caller starts that display.
-        gpu: WebGL renderer; ``mesa`` renders through Mesa's lavapipe.
+        gpu: WebGL renderer; ``mesa`` renders through Mesa's lavapipe and
+            ``off`` disables WebGL.
         profile_mode: ``locale`` sets ``profile``'s timezone and languages
             through the browser's environment and ``--accept-lang`` (Linux).
         profile: Bundled profile name for locale mode.
@@ -489,8 +490,8 @@ async def open_session(
         virtual_display: With ``headless``, run headed on a private virtual
             display that lives as long as the session. Pages then see
             no ``HeadlessChrome`` token and get full client hints.
-        gpu: WebGL renderer; ``mesa`` uses Mesa's lavapipe instead of
-            SwiftShader (Linux with mesa-vulkan-drivers).
+        gpu: WebGL renderer; ``mesa`` uses Mesa's lavapipe (Linux with
+            mesa-vulkan-drivers) and ``off`` disables WebGL.
         profile_mode: ``locale`` launches with ``profile``'s timezone and
             languages (Linux). ``full`` emulation is not offered: it ends when
             the CDP connection that set it closes.
@@ -574,10 +575,14 @@ async def open_session(
             executable = await chromium_executable()
             sandboxed = sandbox_enabled(chromium_sandbox)
             virtual = None
+            config = config.model_copy(update={"user_data_dir": directory / "user-data"})
             if config.uses_virtual_display():
                 screen = config.virtual_screen()
                 virtual = await display.VirtualDisplay.start(
-                    screen.width, screen.height, detached=True
+                    screen.width,
+                    screen.height,
+                    detached=True,
+                    work_area=config.virtual_work_area(),
                 )
             display_env = virtual.env if virtual is not None else None
             pid = None
@@ -602,6 +607,11 @@ async def open_session(
                         else None,
                     )
                 )
+                if not config.launch_headless:
+                    async with targets.connect(
+                        name, directory / "user-data", port, timeout_ms=LAUNCH_TIMEOUT_S * 1000
+                    ) as connection:
+                        await targets.replace_startup_tab(connection)
                 if virtual is not None and sys.platform == "darwin":
                     from webskrap.display import _macos
 
@@ -618,10 +628,10 @@ async def open_session(
                             virtual.window_args(config.browser_args(), screen.width, screen.height),
                         )
             except BaseException as exc:
+                if pid is not None:
+                    kill_browser(pid, force=True)
                 if virtual is not None:
                     with CancelScope(shield=True):
-                        if pid is not None:
-                            kill_browser(pid, force=True)
                         await virtual.stop_after(exc)
                 raise
             display_state: dict[str, Any] = {}

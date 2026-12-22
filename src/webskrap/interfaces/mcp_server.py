@@ -418,10 +418,10 @@ async def stealth_fetch(
             instead of headless (Linux Xvfb, macOS, Windows with the Virtual
             Display Driver). No HeadlessChrome token
             and full client hints, without any override.
-        gpu: WebGL renderer. "auto" is Chromium's choice (SwiftShader
-            without a GPU, a known headless tell), and "mesa" under
-            virtual_display without a GPU when lavapipe is installed; "mesa"
-            uses Mesa's lavapipe (Linux with mesa-vulkan-drivers).
+        gpu: WebGL renderer. "auto" is Chromium's choice, and "off" under
+            virtual_display on Linux without a GPU; "off" disables WebGL;
+            "mesa" uses Mesa's lavapipe (Linux with mesa-vulkan-drivers), for
+            pages that need WebGL.
         fake_media_devices: Provide Chromium's synthetic camera and microphone.
         webrtc_ip_handling_policy: Chromium WebRTC ICE policy, e.g.
             disable_non_proxied_udp.
@@ -568,10 +568,10 @@ async def search(
             instead of headless (Linux Xvfb, macOS, Windows with the Virtual
             Display Driver). No HeadlessChrome token
             and full client hints, without any override.
-        gpu: WebGL renderer. "auto" is Chromium's choice (SwiftShader
-            without a GPU, a known headless tell), and "mesa" under
-            virtual_display without a GPU when lavapipe is installed; "mesa"
-            uses Mesa's lavapipe (Linux with mesa-vulkan-drivers).
+        gpu: WebGL renderer. "auto" is Chromium's choice, and "off" under
+            virtual_display on Linux without a GPU; "off" disables WebGL;
+            "mesa" uses Mesa's lavapipe (Linux with mesa-vulkan-drivers), for
+            pages that need WebGL.
         fake_media_devices: Provide Chromium's synthetic camera and microphone.
         webrtc_ip_handling_policy: Chromium WebRTC ICE policy, e.g.
             disable_non_proxied_udp.

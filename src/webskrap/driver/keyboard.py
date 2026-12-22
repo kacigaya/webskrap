@@ -66,13 +66,20 @@ _MODIFIERS: dict[str, tuple[int, int, str]] = {
 }
 
 
+def needs_shift(character: str) -> bool:
+    """True for a character a US keyboard types only with Shift, such as ``A`` or ``@``."""
+    return character in _US_KEYS and _US_KEYS[character][2] == character
+
+
 def key_events(combo: str) -> list[dict[str, Any]]:
     """Return the ``Input.dispatchKeyEvent`` calls for a Playwright key combo.
 
     ``combo`` is Playwright's syntax: modifiers and one key joined by ``+``,
     such as ``Enter``, ``Shift+Tab`` or ``Control+a``. Modifiers go down in
     order and up in reverse around the key. A key with Control, Alt or Meta
-    held inserts no text, as on a real keyboard.
+    held inserts no text, as on a real keyboard. A lone character that
+    :func:`needs_shift` is typed with Shift: pages see its key code, and no
+    keyboard gives that character without the modifier.
 
     Raises:
         WebSkrapError: ``usage`` for an unknown key name.
@@ -84,6 +91,8 @@ def key_events(combo: str) -> list[dict[str, Any]]:
         modifier_names, key_name = combo[:-2].split("+"), "+"
     else:
         *modifier_names, key_name = combo.split("+")
+    if not modifier_names and needs_shift(key_name):
+        modifier_names = ["Shift"]
     for modifier in modifier_names:
         if modifier not in _MODIFIERS:
             msg = f"unknown modifier '{modifier}' in key '{combo}'"

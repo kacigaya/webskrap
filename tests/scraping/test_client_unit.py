@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import sys
 from pathlib import Path
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock
@@ -848,22 +849,32 @@ def test_lavapipe_is_never_available_off_linux(monkeypatch: pytest.MonkeyPatch) 
     assert not lavapipe_available()
 
 
-def _render_node(drm: Path, name: str, vendor: str) -> None:
-    device = drm / name / "device"
+def _render_node(root: Path, name: str, driver: str | None) -> None:
+    device = root / name / "device"
     device.mkdir(parents=True)
-    (device / "vendor").write_text(f"{vendor}\n")
+    (root / "dri").mkdir(exist_ok=True)
+    (root / "dri" / name).touch()
+    if driver is not None:
+        (root / "drivers" / driver).mkdir(parents=True, exist_ok=True)
+        (device / "driver").symlink_to(root / "drivers" / driver, target_is_directory=True)
 
 
-def test_hardware_gpu_is_found_by_its_render_node_vendor(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+@pytest.mark.skipif(sys.platform == "win32", reason="sysfs links need POSIX symlinks")
+@pytest.mark.parametrize("driver", ["i915", "amdgpu", "panfrost", "asahi"])
+def test_hardware_gpu_is_found_by_its_render_node_driver(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, driver: str
 ) -> None:
     monkeypatch.setattr(gpu_module, "DRM_CLASS_DIR", tmp_path)
+    monkeypatch.setattr(gpu_module, "DRI_DEVICE_DIR", tmp_path / "dri")
     monkeypatch.setattr(gpu_module, "NVIDIA_DEVICE", tmp_path / "nvidia0")
-    _render_node(tmp_path, "renderD128", "0x1af4")
+    _render_node(tmp_path, "renderD128", "virtio-pci")
+    _render_node(tmp_path, "renderD129", None)
 
     assert not hardware_gpu_available()
-    _render_node(tmp_path, "renderD129", "0x1002")
+    _render_node(tmp_path, "renderD130", driver)
     assert hardware_gpu_available()
+    (tmp_path / "dri" / "renderD130").unlink()
+    assert not hardware_gpu_available()
 
 
 def test_nvidia_device_node_counts_as_hardware_gpu(
@@ -877,41 +888,43 @@ def test_nvidia_device_node_counts_as_hardware_gpu(
 
 
 @pytest.mark.parametrize(
-    ("gpu", "virtual_display", "lavapipe", "hardware", "expected"),
+    ("gpu", "virtual_display", "platform", "hardware", "expected"),
     [
-        (GpuBackend.AUTO, True, True, False, GpuBackend.MESA),
-        (GpuBackend.AUTO, True, True, True, GpuBackend.AUTO),
-        (GpuBackend.AUTO, True, False, False, GpuBackend.AUTO),
-        (GpuBackend.AUTO, False, True, False, GpuBackend.AUTO),
-        (GpuBackend.MESA, False, True, True, GpuBackend.MESA),
+        (GpuBackend.AUTO, True, "linux", False, GpuBackend.OFF),
+        (GpuBackend.AUTO, True, "linux", True, GpuBackend.AUTO),
+        (GpuBackend.AUTO, True, "darwin", False, GpuBackend.AUTO),
+        (GpuBackend.AUTO, True, "win32", False, GpuBackend.AUTO),
+        (GpuBackend.AUTO, False, "linux", False, GpuBackend.AUTO),
+        (GpuBackend.MESA, True, "linux", False, GpuBackend.MESA),
+        (GpuBackend.OFF, False, "linux", True, GpuBackend.OFF),
     ],
 )
-def test_virtual_display_renders_webgl_through_mesa_without_a_gpu(
+def test_linux_virtual_display_turns_webgl_off_without_a_gpu(
     monkeypatch: pytest.MonkeyPatch,
     gpu: GpuBackend,
     virtual_display: bool,
-    lavapipe: bool,
+    platform: str,
     hardware: bool,
     expected: GpuBackend,
 ) -> None:
-    monkeypatch.setattr(gpu_module, "lavapipe_available", lambda: lavapipe)
+    monkeypatch.setattr(sys, "platform", platform)
     monkeypatch.setattr(gpu_module, "hardware_gpu_available", lambda: hardware)
 
     assert effective_gpu(gpu, virtual_display=virtual_display) is expected
 
 
-async def test_auto_gpu_launches_mesa_under_a_gpuless_virtual_display(
+async def test_auto_gpu_launches_without_webgl_under_a_gpuless_virtual_display(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     launcher = _Launcher()
     client, _displays, _sizes = _launch_client(monkeypatch, launcher)
-    monkeypatch.setattr(gpu_module, "lavapipe_available", lambda: True)
+    monkeypatch.setattr(sys, "platform", "linux")
     monkeypatch.setattr(gpu_module, "hardware_gpu_available", lambda: False)
     config = SessionConfig(virtual_display=True)
 
     session = await client._create_session("gpu", config, get_profile("desktop-chrome"))
 
-    assert "--use-angle=vulkan" in launcher.options["args"]
+    assert "--disable-gpu" in launcher.options["args"]
     assert session.config.gpu is GpuBackend.AUTO
     await session.close()
 

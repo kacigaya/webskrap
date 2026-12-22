@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import gc
 from itertools import pairwise
 from unittest.mock import AsyncMock, MagicMock, call
 
@@ -12,6 +13,8 @@ from webskrap.driver import cdp_dom, human
 from webskrap.driver.cdp import CDPError, CDPPage
 from webskrap.errors import ErrorCode, WebSkrapError
 
+_real_sleep = asyncio.sleep
+
 
 @pytest.mark.parametrize("width,height", [(1, 1), (10, 8), (200, 100)])
 @pytest.mark.parametrize("edge", ["low", "high"])
@@ -21,8 +24,17 @@ def test_click_jitter_stays_inside_small_targets(monkeypatch, width, height, edg
     x, y = human.click_point(box, None)
     assert box["x"] < x < box["x"] + width
     assert box["y"] < y < box["y"] + height
-    assert abs(x - (box["x"] + width / 2)) == pytest.approx(min(width * 0.2, 12))
-    assert abs(y - (box["y"] + height / 2)) == pytest.approx(min(height * 0.2, 10))
+    assert abs(x - (box["x"] + width / 2)) == pytest.approx(min(width * 0.2, 12), abs=0.5)
+    assert abs(y - (box["y"] + height / 2)) == pytest.approx(min(height * 0.2, 10), abs=0.5)
+
+
+def test_click_point_is_a_whole_pixel_unless_the_box_holds_none(monkeypatch) -> None:
+    monkeypatch.setattr(human, "uniform", lambda low, high: (low + high) / 2)
+    assert human.click_point(human.Box(x=20.3, y=30.3, width=41, height=21), None) == (41, 41)
+    assert human.click_point(human.Box(x=20.2, y=30.2, width=0.6, height=0.6), None) == (
+        pytest.approx(20.5),
+        pytest.approx(30.5),
+    )
 
 
 @pytest.fixture
@@ -159,6 +171,120 @@ async def test_travel_without_a_position_starts_near_the_target(pointer, monkeyp
     moves = _moves(page)
     assert moves[0] == (460, 290)
     assert moves[-1] == (300, 200)
+
+
+async def test_travel_sends_whole_pixels_without_waiting_for_replies(pointer) -> None:
+    element, _ = pointer
+    page = element.input_page
+    page.pointer = (10.0, 10.0)
+    sent = []
+    release = asyncio.Event()
+
+    async def send(_method, params):
+        sent.append((params["x"], params["y"]))
+        if len(sent) > 20:
+            release.set()
+        await release.wait()
+
+    page.send = AsyncMock(side_effect=send)
+
+    async def yielding(_seconds):
+        await _real_sleep(0)
+
+    cdp_dom.asyncio.sleep.side_effect = yielding
+    await asyncio.wait_for(cdp_dom.travel(page, 300.5, 200), 5)
+
+    assert sent[-1] == (300.5, 200)
+    assert all(isinstance(value, int) for point in sent[:-1] for value in point)
+    assert all(before != after for before, after in pairwise(sent))
+
+
+@pytest.mark.parametrize(
+    ("cancelled", "error"), [(False, CDPError), (True, asyncio.CancelledError)]
+)
+async def test_travel_leaves_no_failed_move_unretrieved(pointer, cancelled, error) -> None:
+    element, _ = pointer
+    page = element.input_page
+    page.pointer = (10.0, 10.0)
+    unretrieved = []
+    asyncio.get_running_loop().set_exception_handler(
+        lambda _loop, context: unretrieved.append(context["message"])
+    )
+
+    async def send(_method, _params):
+        raise CDPError("target closed")
+
+    page.send = AsyncMock(side_effect=send)
+
+    async def yielding(_seconds):
+        if cancelled and page.send.await_count == 5:
+            raise asyncio.CancelledError
+        await _real_sleep(0)
+
+    cdp_dom.asyncio.sleep.side_effect = yielding
+
+    async def fail():
+        with pytest.raises(error):
+            await cdp_dom.travel(page, 300, 200)
+
+    await fail()
+    gc.collect()
+    assert unretrieved == []
+
+
+async def test_scrolling_turns_whole_wheel_notches(pointer) -> None:
+    element, box = pointer
+    page = element.input_page
+    page.pointer = (50.0, 50.0)
+    box.update(y=2000)
+
+    async def send(_method, params):
+        box["y"] -= params["deltaY"]
+        return {}
+
+    page.send = AsyncMock(side_effect=send)
+    await cdp_dom._scroll_into_view(element)
+
+    deltas = [args.args[1]["deltaY"] for args in page.send.await_args_list]
+    assert deltas == [human.WHEEL_NOTCH] * 15
+    assert human.VIEW_MARGIN <= box["y"] <= 600 - human.VIEW_MARGIN
+
+
+def _typed(page) -> list[tuple[str, str]]:
+    return [
+        (args.args[1].get("type", "insert"), args.args[1].get("key", args.args[1].get("text")))
+        for args in page.send.await_args_list
+    ]
+
+
+async def test_typing_holds_shift_across_a_run_of_shifted_characters(pointer) -> None:
+    element, _ = pointer
+    page = element.input_page
+
+    await cdp_dom._type(page, "aB@é+")
+
+    assert _typed(page) == [
+        ("keyDown", "a"),
+        ("keyUp", "a"),
+        ("rawKeyDown", "Shift"),
+        ("keyDown", "B"),
+        ("keyUp", "B"),
+        ("keyDown", "@"),
+        ("keyUp", "@"),
+        ("keyUp", "Shift"),
+        ("keyDown", "é"),
+        ("keyUp", "é"),
+        ("rawKeyDown", "Shift"),
+        ("keyDown", "+"),
+        ("keyUp", "+"),
+        ("keyUp", "Shift"),
+    ]
+
+
+async def test_typing_nothing_sends_nothing(pointer) -> None:
+    element, _ = pointer
+    await cdp_dom._type(element.input_page, "")
+    element.input_page.send.assert_not_awaited()
 
 
 async def test_second_click_starts_where_the_first_ended(pointer) -> None:

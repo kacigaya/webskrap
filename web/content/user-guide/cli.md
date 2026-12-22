@@ -252,8 +252,9 @@ client hints reach the site.
 `--mask-headless-user-agent` rewrites the token under headless mode instead,
 but Chromium then empties the high-entropy client hints. `--gpu mesa` renders
 WebGL with Mesa's lavapipe instead of SwiftShader (Linux,
-`mesa-vulkan-drivers`). With `--virtual-display` on a host without a GPU, the
-default `--gpu auto` already uses Mesa when lavapipe is installed. See
+`mesa-vulkan-drivers`), for pages that need it. `--gpu off` turns WebGL off. With
+`--virtual-display` on a Linux host without a GPU, the default `--gpu auto`
+launches as `off`. See
 [WebGL renderer](stealth.md#webgl-renderer).
 
 For fingerprint-statistics or WebRTC leak-test pages, apply the profile's
@@ -299,7 +300,7 @@ workers. The browser launches with
 false) and the 1920x1080 virtual screen of headless fetches. Headless sessions
 still report `HeadlessChrome` in the user agent. When a site checks it, pass
 `--virtual-display` (headed on a virtual display that lives as long as the
-session) or `--headed`. `--gpu mesa` and `--profile-mode locale --profile NAME`
+session) or `--headed`. `--gpu` and `--profile-mode locale --profile NAME`
 work as for `fetch`. Each command reconnects, and CDP emulation ends with its
 connection, so `--profile-mode full` is not offered. `browser eval` runs in the
 page's own JavaScript world, so page globals are visible.

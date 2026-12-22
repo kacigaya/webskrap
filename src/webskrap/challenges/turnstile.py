@@ -169,14 +169,14 @@ def square(quad: list[float]) -> Box | None:
 
 
 async def wander(page: CDPPage, seconds: float) -> None:
-    """Move the cursor between random viewport points for ``seconds``."""
+    """Move the cursor between random whole-pixel viewport points for ``seconds``."""
     metrics = await page.send("Page.getLayoutMetrics")
     width = metrics["cssLayoutViewport"]["clientWidth"]
     height = metrics["cssLayoutViewport"]["clientHeight"]
     end = time.monotonic() + seconds
     while time.monotonic() < end:
-        x = uniform(40, max(41, width - 40))
-        y = uniform(40, max(41, height - 40))
+        x = round(uniform(40, max(41, width - 40)))
+        y = round(uniform(40, max(41, height - 40)))
         await cdp_dom.travel(page, x, y)
         await asyncio.sleep(uniform(0.3, 1.0))
 

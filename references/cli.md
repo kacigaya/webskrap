@@ -72,7 +72,7 @@ for an http or https proxy, set `WEBSKRAP_PROXY_USERNAME` and
 `WEBSKRAP_PROXY_PASSWORD`, and a helper process answers the proxy.
 `--virtual-display` runs Chrome headed on Xvfb (Linux), CoreGraphics (macOS),
 or a configured Virtual Display Driver monitor (Windows), for the session
-lifetime. macOS and Windows share the logged-in desktop. `--gpu mesa` and `--profile-mode locale --profile NAME`
+lifetime. macOS and Windows share the logged-in desktop. `--gpu` and `--profile-mode locale --profile NAME`
 work as for `fetch`; `full` mode is not offered for sessions.
 `--device-scale-factor 2` renders two device pixels per CSS pixel for sharper
 screenshots and live views. The screen keeps its CSS size, but pages see

@@ -700,7 +700,9 @@ class WebSkrapClient:
                 require_lavapipe()
             if config.uses_virtual_display():
                 screen = config.virtual_screen()
-                display = await VirtualDisplay.start(screen.width, screen.height)
+                display = await VirtualDisplay.start(
+                    screen.width, screen.height, work_area=config.virtual_work_area()
+                )
                 env = {**(env or os.environ), **display.env}
                 args = display.window_args(args, screen.width, screen.height)
             if config.user_data_dir is not None:

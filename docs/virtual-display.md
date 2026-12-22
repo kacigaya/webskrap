@@ -31,14 +31,17 @@ error. It does not silently switch browser modes.
 ## Linux
 
 1. Install Xvfb with your system package manager.
-2. Install `mesa-vulkan-drivers` if you need the Mesa software renderer.
+2. Install `mesa-vulkan-drivers` if your pages need WebGL and the host has no GPU.
 3. Use `virtual_display=True`.
 
 Each session gets its own X server, authentication cookie and temporary
-directory. The Linux Mesa GPU selection from PR #90 stays in effect. On a host
-without hardware 3D, `gpu="auto"` can select Mesa lavapipe for headed Chromium.
-WebGPU availability still depends on Chromium and the renderer. A real display
-does not ensure a WebGPU adapter.
+directory. The root window carries a `_NET_WORKAREA` that leaves room for a
+desktop panel, so pages see a work area smaller than the screen. Xvfb runs with
+`-noreset`, or it would drop that property when the connection that set it
+closes. On a host without a GPU, `gpu="auto"` launches headed Chromium with
+`gpu="off"`. Pass `gpu="mesa"` to render WebGL through Mesa lavapipe. WebGPU
+availability still depends on Chromium and the renderer. A real display does
+not ensure a WebGPU adapter.
 
 ## macOS
 
