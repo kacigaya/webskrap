@@ -173,7 +173,8 @@ class Sampler:
 
 
 class Recorder:
-    def __init__(self, launch_args: list[str]) -> None:
+    def __init__(self, launch_args: list[str], share_browser: bool) -> None:
+        self.client_options = {"share_browser": True} if share_browser else {}
         self.launch_args = launch_args
         self.metrics: dict[str, list[float]] = {}
         self.breakdown: dict[str, dict[str, dict[str, float]]] = {}
@@ -239,7 +240,7 @@ async def sessions(base: str, rec: Recorder) -> None:
     """Eight named client sessions, each with its own cookies, at once."""
     from webskrap import WebSkrapClient
 
-    async with WebSkrapClient() as client:
+    async with WebSkrapClient(**rec.client_options) as client:
         with rec.load("sessions8"):
             opened = await asyncio.gather(
                 *(client.session(f"s{i}", config=rec.config()) for i in range(SESSIONS))
@@ -326,7 +327,7 @@ SCENARIOS = {
 async def run(args: argparse.Namespace) -> None:
     import webskrap
 
-    rec = Recorder(args.launch_arg)
+    rec = Recorder(args.launch_arg, args.share_browser)
     with perf._serve(ThreadingHTTPServer(("127.0.0.1", 0), Handler)) as base:
         for _ in range(args.iterations):
             for name in args.only or SCENARIOS:
@@ -341,6 +342,7 @@ async def run(args: argparse.Namespace) -> None:
     payload = {
         "source": str(Path(webskrap.__file__).resolve().parent),
         "launch_args": args.launch_arg,
+        "share_browser": args.share_browser,
         "load_average": os.getloadavg(),
         "metrics": rec.metrics,
         "breakdown": rec.breakdown,
@@ -360,6 +362,9 @@ def main() -> None:
     runner.add_argument("--iterations", type=int, default=3)
     runner.add_argument("--only", nargs="+", choices=SCENARIOS)
     runner.add_argument("--launch-arg", action="append", default=[], help="Extra Chromium flag.")
+    runner.add_argument(
+        "--share-browser", action="store_true", help="Run `sessions` with share_browser=True."
+    )
     runner.add_argument("--verbose", action="store_true", help="Print the per-process split.")
     args = parser.parse_args()
     os.environ[MARKER] = str(os.getpid())

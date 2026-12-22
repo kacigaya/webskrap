@@ -9,6 +9,11 @@ history, so they summarize each release rather than list every change.
 
 ## [Unreleased]
 
+### Added
+
+- `WebSkrapClient(share_browser=True)` runs compatible headless sessions as
+  separate contexts of one Chromium. Off by default.
+
 ### Changed
 
 - Named and unnamed headless MCP fetches with the same settings now share one

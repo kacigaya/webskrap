@@ -16,7 +16,7 @@ from anyio.lowlevel import checkpoint_if_cancelled
 from webskrap.config.models import SessionConfig
 from webskrap.config.profile import BrowserProfile
 from webskrap.errors import ErrorCode, WebSkrapError
-from webskrap.scraping.client import WebSkrapClient
+from webskrap.scraping.client import WebSkrapClient, can_share_browser, same_launch_options
 from webskrap.scraping.session import WebSkrapSession
 
 logger = logging.getLogger("webskrap.fetch")
@@ -25,14 +25,6 @@ T = TypeVar("T")
 MAX_FETCH_CONCURRENCY = 8
 MAX_FETCH_SESSIONS = 8
 POOL_IDLE_S = 30.0
-_PER_CALL = {
-    "navigation_timeout_ms",
-    "decline_cookies",
-    "solve_cloudflare",
-    "solve_datadome",
-    "solve_perimeterx",
-    "solve_recaptcha",
-}
 
 
 @dataclass
@@ -53,18 +45,6 @@ class _NamedEntry:
     active: int = 0
     used: bool = False
     closing: asyncio.Task[None] | None = None
-
-
-def _can_pool(config: SessionConfig) -> bool:
-    return config.launch_headless and config.user_data_dir is None and config.storage_state is None
-
-
-def _same_options(
-    entry: _Pool | _NamedEntry, config: SessionConfig, profile: BrowserProfile
-) -> bool:
-    """True when ``entry`` was opened with ``profile`` and ``config`` minus per-call options."""
-    options = config.model_dump(exclude=_PER_CALL)
-    return entry.profile == profile and entry.config.model_dump(exclude=_PER_CALL) == options
 
 
 async def _deny_downloads(session: WebSkrapSession) -> None:
@@ -135,7 +115,7 @@ class FetchRuntime:
                     self._entries[name] = entry
                 elif entry.closing:
                     raise WebSkrapError("fetch session is closing", code=ErrorCode.USAGE)
-                elif not _same_options(entry, config, profile):
+                elif not same_launch_options(entry, config, profile):
                     raise WebSkrapError(
                         "fetch session options changed; use fetch_session_close first",
                         code=ErrorCode.USAGE,
@@ -160,7 +140,7 @@ class FetchRuntime:
     async def _open_named(
         self, name: str, config: SessionConfig, profile: BrowserProfile
     ) -> tuple[WebSkrapSession, AsyncExitStack | None]:
-        if not _can_pool(config):
+        if not can_share_browser(config):
             return await self.client.session(f"_mcp_{name}", config=config, profile=profile), None
         async with AsyncExitStack() as stack:
             session = await stack.enter_async_context(self._use_pooled(config, profile, named=True))
@@ -170,7 +150,7 @@ class FetchRuntime:
     async def _use_unnamed(
         self, config: SessionConfig, profile: BrowserProfile
     ) -> AsyncIterator[WebSkrapSession]:
-        if not _can_pool(config):
+        if not can_share_browser(config):
             async with self.client._temporary_session(
                 "fetch", config=config, profile=profile
             ) as session:
@@ -189,7 +169,7 @@ class FetchRuntime:
             for candidate, entry in self._pools.items():
                 if (
                     not entry.closing
-                    and _same_options(entry, config, profile)
+                    and same_launch_options(entry, config, profile)
                     and self._alive(candidate)
                 ):
                     name = candidate
@@ -340,7 +320,7 @@ class FetchRuntime:
             try:
                 results = await asyncio.gather(entry.opening, return_exceptions=True)
                 opened = results[0]
-                if not _can_pool(entry.config):
+                if not can_share_browser(entry.config):
                     await self.client.close_session(f"_mcp_{name}")
                 elif not isinstance(opened, BaseException) and opened[1] is not None:
                     await opened[1].aclose()

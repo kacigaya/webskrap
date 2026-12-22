@@ -55,6 +55,25 @@ call and leaves the shared config alone. Omit it to use
 `SessionConfig.decline_cookies`. The four `solve_*` options work the same way
 per call (see [Stealth](stealth.md#challenge-solvers)).
 
+## Share one browser between sessions
+
+Each session launches its own Chromium by default. With `share_browser=True`,
+headless sessions that use the same config and profile run in one Chromium,
+each in its own browser context. Cookies and storage stay separate. Eight open
+sessions then use about a third of the memory.
+
+```python
+async with WebSkrapClient(share_browser=True) as client:
+    alice = await client.session("alice")
+    bob = await client.session("bob")
+    assert alice.browser is bob.browser
+```
+
+The sessions share `session.browser`, so a browser crash or
+`session.browser.close()` ends all of them. Use `session.close()` to close one.
+Sessions with `user_data_dir` or `storage_state`, headed sessions and sessions
+on a virtual display keep their own browser.
+
 ## Persistent storage
 
 Set `user_data_dir` to keep cookies, local storage and profile state between
