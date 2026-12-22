@@ -23,7 +23,7 @@ history, so they summarize each release rather than list every change.
 ### Fixed
 
 - A fetch or `new_page` cancelled while Chromium was creating its tab left the
-  tab open until the browser closed, at about 6 MB each.
+  tab open until the browser closed, at about 7 MB each.
 
 ## [4.6.0] - 2026-12-21
 

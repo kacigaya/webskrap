@@ -1,0 +1,58 @@
+{
+ "source": "src/webskrap",
+ "launch_args": [
+  "--single-process"
+ ],
+ "share_browser": false,
+ "load_average": [
+  30.76025390625,
+  30.99951171875,
+  22.91796875
+ ],
+ "metrics": {
+  "blank_idle_mb": [
+   295.8,
+   294.7,
+   296.3
+  ],
+  "blank_processes": [
+   6,
+   6,
+   6
+  ]
+ },
+ "breakdown": {
+  "blank": {
+   "browser": {
+    "count": 1,
+    "Pss": 233.9,
+    "SwapPss": 0.0,
+    "Pss_Anon": 65.8,
+    "Pss_File": 160.2,
+    "Pss_Shmem": 7.9,
+    "total": 233.9,
+    "private": 210.5
+   },
+   "zygote": {
+    "count": 3,
+    "Pss": 60.9,
+    "SwapPss": 0.0,
+    "Pss_Anon": 29.3,
+    "Pss_File": 31.6,
+    "Pss_Shmem": 0.0,
+    "total": 60.9,
+    "private": 14.7
+   },
+   "crashpad": {
+    "count": 2,
+    "Pss": 1.5,
+    "SwapPss": 0.0,
+    "Pss_Anon": 0.7,
+    "Pss_File": 0.9,
+    "Pss_Shmem": 0.0,
+    "total": 1.5,
+    "private": 0.8
+   }
+  }
+ }
+}

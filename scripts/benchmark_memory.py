@@ -35,6 +35,7 @@ SETTLE_S = 3.0
 SAMPLE_S = 0.1
 SESSIONS = 8
 ROUNDS = 3
+CANCELLED = 20
 MARKER = "WEBSKRAP_BENCHMARK_MEMORY"
 LOCK = Path(tempfile.gettempdir()) / "webskrap-benchmark-memory.lock"
 
@@ -314,6 +315,31 @@ async def detached(base: str, rec: Recorder) -> None:
                 await asyncio.to_thread(browser_session.close_session, name)
 
 
+async def cancelled(base: str, rec: Recorder) -> None:
+    """One session after 20 fetches cancelled while Chromium creates their tab."""
+    from webskrap import WebSkrapClient
+
+    async with WebSkrapClient() as client:
+        session = await client.session("cancelled", config=rec.config())
+        await session.fetch(base + "/plain")
+        send = session.browser.connection.send
+        creating = asyncio.Event()
+
+        async def tracked(method: str, *args: Any, **options: Any) -> dict[str, Any]:
+            if method == "Target.createTarget":
+                creating.set()
+            return await send(method, *args, **options)
+
+        session.browser.connection.send = tracked
+        for _ in range(CANCELLED):
+            creating.clear()
+            fetching = asyncio.create_task(session.fetch(base + "/plain"))
+            await creating.wait()
+            fetching.cancel()
+            await asyncio.gather(fetching, return_exceptions=True)
+        await rec.idle("cancelled20")
+
+
 SCENARIOS = {
     "blank": blank,
     "single": single,
@@ -321,6 +347,7 @@ SCENARIOS = {
     "one_shot": one_shot,
     "mcp": mcp,
     "detached": detached,
+    "cancelled": cancelled,
 }
 
 
