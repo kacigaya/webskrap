@@ -67,6 +67,7 @@ changes its page, refresh that engine's fixture and fix that one extractor.
 | List a site's URLs | `client.map()` | `webskrap map` | `map` |
 | Read several pages of one site | `client.crawl()` or `session.crawl()` | `webskrap crawl` | `crawl` |
 | Preserve cookies or storage | `client.session()` | `webskrap browser open` | `browser_open` |
+| Keep many sessions open with less memory | `WebSkrapClient(share_browser=True)` | Not available | Automatic for compatible headless fetches |
 | See a rendered page or interact with canvas | `browser_session.view()` on a session page | `webskrap browser view` and `mouse` | `browser_view` and `browser_mouse` |
 | Let a person watch or drive a session | Not public | `webskrap browser watch` | `browser_watch` |
 | Click, fill, wait, or run a flow | `session.new_page()` and `human_click()` | `webskrap browser` | `browser_interact` and related tools |
@@ -79,6 +80,13 @@ drive a multi-step flow.
 Closing a browser session deletes its profile. Open with `--keep-data` (MCP
 `keep_data=true`) only when cookies or logins must survive the close.
 `close --delete-data` (MCP `delete_data=true`) deletes a kept profile.
+
+Each Python session launches its own Chromium by default. Use
+`WebSkrapClient(share_browser=True)` when several headless sessions with the
+same config and profile stay open. Each keeps its own cookies and storage, but
+a browser crash or `session.browser.close()` ends all of them. Close one with
+`session.close()`. Headed and virtual-display sessions, and those with
+`user_data_dir` or `storage_state`, keep their own browser.
 
 Read only the reference needed for the task:
 
