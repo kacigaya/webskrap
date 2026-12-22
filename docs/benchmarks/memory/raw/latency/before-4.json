@@ -1,0 +1,444 @@
+{
+ "source": "src/webskrap",
+ "iterations": 5,
+ "python": "3.14.7",
+ "load_average": [
+  6.38037109375,
+  8.2802734375,
+  14.15625
+ ],
+ "metrics": {
+  "session_open_ms": {
+   "unit": "ms",
+   "group": "startup",
+   "better": "lower",
+   "samples": [
+    277.4949,
+    303.7393,
+    246.1998,
+    318.8426,
+    273.8748
+   ]
+  },
+  "temp_profile_kb": {
+   "unit": "kB",
+   "group": "disk",
+   "better": "lower",
+   "samples": [
+    3642.877,
+    3638.8516,
+    3642.8408,
+    3642.877,
+    3638.7822
+   ]
+  },
+  "session_close_ms": {
+   "unit": "ms",
+   "group": "startup",
+   "better": "lower",
+   "samples": [
+    46.0631,
+    38.0477,
+    40.2813,
+    33.2275,
+    42.5466
+   ]
+  },
+  "temp_profile_left_kb": {
+   "unit": "kB",
+   "group": "disk",
+   "better": "lower",
+   "samples": [
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0
+   ]
+  },
+  "cold_fetch_ms": {
+   "unit": "ms",
+   "group": "latency",
+   "better": "lower",
+   "samples": [
+    628.0721,
+    536.4248,
+    547.3747,
+    594.1072,
+    630.7949
+   ]
+  },
+  "fetch_plain_ms": {
+   "unit": "ms",
+   "group": "latency",
+   "better": "lower",
+   "samples": [
+    94.871,
+    96.8176,
+    95.01,
+    115.0834,
+    93.9955
+   ]
+  },
+  "python_cpu_plain_ms": {
+   "unit": "ms CPU/fetch",
+   "group": "cpu",
+   "better": "lower",
+   "samples": [
+    4.5216,
+    4.2927,
+    4.9745,
+    5.278,
+    4.4429
+   ]
+  },
+  "cdp_commands_plain": {
+   "unit": "commands/fetch",
+   "group": "cdp",
+   "better": "lower",
+   "samples": [
+    12,
+    12,
+    12,
+    12,
+    12
+   ]
+  },
+  "cdp_messages_plain": {
+   "unit": "messages/fetch",
+   "group": "cdp",
+   "better": "lower",
+   "samples": [
+    34,
+    34,
+    34,
+    34,
+    34
+   ]
+  },
+  "cdp_bytes_plain_kb": {
+   "unit": "kB/fetch",
+   "group": "cdp",
+   "better": "lower",
+   "samples": [
+    45.6045,
+    45.6045,
+    45.6074,
+    45.6064,
+    45.6006
+   ]
+  },
+  "http_requests_plain": {
+   "unit": "requests/fetch",
+   "group": "network",
+   "better": "lower",
+   "samples": [
+    1,
+    1,
+    1,
+    1,
+    1
+   ]
+  },
+  "http_bytes_plain_kb": {
+   "unit": "kB/fetch",
+   "group": "network",
+   "better": "lower",
+   "samples": [
+    22.7529,
+    22.7529,
+    22.7529,
+    22.7529,
+    22.7529
+   ]
+  },
+  "browser_cpu_plain_ms": {
+   "unit": "ms CPU/fetch",
+   "group": "cpu",
+   "better": "lower",
+   "samples": [
+    310.0,
+    260.0,
+    250.0,
+    280.0,
+    290.0
+   ]
+  },
+  "fetch_assets_all_ms": {
+   "unit": "ms",
+   "group": "latency",
+   "better": "lower",
+   "samples": [
+    589.1486,
+    579.7672,
+    573.4338,
+    553.0707,
+    582.0152
+   ]
+  },
+  "python_cpu_assets_all_ms": {
+   "unit": "ms CPU/fetch",
+   "group": "cpu",
+   "better": "lower",
+   "samples": [
+    29.8265,
+    28.2603,
+    27.1118,
+    27.3673,
+    33.7507
+   ]
+  },
+  "cdp_commands_assets_all": {
+   "unit": "commands/fetch",
+   "group": "cdp",
+   "better": "lower",
+   "samples": [
+    12,
+    12,
+    12,
+    12,
+    12
+   ]
+  },
+  "cdp_messages_assets_all": {
+   "unit": "messages/fetch",
+   "group": "cdp",
+   "better": "lower",
+   "samples": [
+    413,
+    410,
+    414,
+    410,
+    411
+   ]
+  },
+  "cdp_bytes_assets_all_kb": {
+   "unit": "kB/fetch",
+   "group": "cdp",
+   "better": "lower",
+   "samples": [
+    277.7373,
+    277.1904,
+    277.8789,
+    277.2021,
+    277.3613
+   ]
+  },
+  "http_requests_assets_all": {
+   "unit": "requests/fetch",
+   "group": "network",
+   "better": "lower",
+   "samples": [
+    55,
+    55,
+    55,
+    55,
+    55
+   ]
+  },
+  "http_bytes_assets_all_kb": {
+   "unit": "kB/fetch",
+   "group": "network",
+   "better": "lower",
+   "samples": [
+    27.3477,
+    27.3477,
+    27.3477,
+    27.3477,
+    27.3477
+   ]
+  },
+  "browser_cpu_assets_all_ms": {
+   "unit": "ms CPU/fetch",
+   "group": "cpu",
+   "better": "lower",
+   "samples": [
+    620.0,
+    620.0,
+    580.0,
+    620.0,
+    660.0
+   ]
+  },
+  "fetch_assets_lite_ms": {
+   "unit": "ms",
+   "group": "latency",
+   "better": "lower",
+   "samples": [
+    214.9828,
+    201.8888,
+    221.0323,
+    217.6668,
+    238.4912
+   ]
+  },
+  "python_cpu_assets_lite_ms": {
+   "unit": "ms CPU/fetch",
+   "group": "cpu",
+   "better": "lower",
+   "samples": [
+    16.9427,
+    16.9007,
+    15.8144,
+    15.453,
+    17.4184
+   ]
+  },
+  "cdp_commands_assets_lite": {
+   "unit": "commands/fetch",
+   "group": "cdp",
+   "better": "lower",
+   "samples": [
+    61,
+    61,
+    61,
+    61,
+    61
+   ]
+  },
+  "cdp_messages_assets_lite": {
+   "unit": "messages/fetch",
+   "group": "cdp",
+   "better": "lower",
+   "samples": [
+    277,
+    277,
+    277,
+    278,
+    277
+   ]
+  },
+  "cdp_bytes_assets_lite_kb": {
+   "unit": "kB/fetch",
+   "group": "cdp",
+   "better": "lower",
+   "samples": [
+    182.2373,
+    182.2275,
+    182.249,
+    182.3672,
+    182.2354
+   ]
+  },
+  "http_requests_assets_lite": {
+   "unit": "requests/fetch",
+   "group": "network",
+   "better": "lower",
+   "samples": [
+    9,
+    9,
+    9,
+    9,
+    9
+   ]
+  },
+  "http_bytes_assets_lite_kb": {
+   "unit": "kB/fetch",
+   "group": "network",
+   "better": "lower",
+   "samples": [
+    24.6992,
+    24.6992,
+    24.6992,
+    24.6992,
+    24.6992
+   ]
+  },
+  "browser_cpu_assets_lite_ms": {
+   "unit": "ms CPU/fetch",
+   "group": "cpu",
+   "better": "lower",
+   "samples": [
+    460.0,
+    440.0,
+    480.0,
+    480.0,
+    440.0
+   ]
+  },
+  "throughput_c1": {
+   "unit": "pages/s",
+   "group": "throughput",
+   "better": "higher",
+   "samples": [
+    7.0691,
+    8.2968,
+    9.8402,
+    10.5286,
+    9.7144
+   ]
+  },
+  "throughput_c4": {
+   "unit": "pages/s",
+   "group": "throughput",
+   "better": "higher",
+   "samples": [
+    13.5348,
+    14.5779,
+    12.8328,
+    15.8427,
+    13.4274
+   ]
+  },
+  "throughput_c8": {
+   "unit": "pages/s",
+   "group": "throughput",
+   "better": "higher",
+   "samples": [
+    15.1734,
+    17.6184,
+    13.5111,
+    15.8233,
+    14.1903
+   ]
+  },
+  "throughput_c16": {
+   "unit": "pages/s",
+   "group": "throughput",
+   "better": "higher",
+   "samples": [
+    15.8279,
+    16.2657,
+    17.223,
+    15.384,
+    15.2568
+   ]
+  },
+  "crawl_pages_per_s": {
+   "unit": "pages/s",
+   "group": "throughput",
+   "better": "higher",
+   "samples": [
+    6.2153,
+    7.6974,
+    7.2217,
+    7.5841,
+    7.3579
+   ]
+  },
+  "mcp_batch_of_8_ms": {
+   "unit": "ms",
+   "group": "throughput",
+   "better": "lower",
+   "samples": [
+    2280.0437,
+    1829.2743,
+    1728.2793,
+    1730.626,
+    1708.2463
+   ]
+  },
+  "mcp_single_fetch_ms": {
+   "unit": "ms",
+   "group": "latency",
+   "better": "lower",
+   "samples": [
+    294.2002,
+    268.788,
+    236.8538,
+    294.9713,
+    337.0605
+   ]
+  }
+ }
+}

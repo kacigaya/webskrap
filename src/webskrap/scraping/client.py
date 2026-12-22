@@ -14,7 +14,10 @@ import os
 import sys
 from collections.abc import AsyncIterator, Iterable, Mapping
 from contextlib import asynccontextmanager, suppress
+from dataclasses import dataclass
+from functools import partial
 from pathlib import Path
+from typing import Protocol
 from uuid import uuid4
 
 from anyio import CancelScope
@@ -43,6 +46,51 @@ from webskrap.scraping.session import WebSkrapSession
 from webskrap.security.urls import validate_url
 
 MAX_CLIENT_CRAWL_PAGES = 1000
+_PER_CALL_OPTIONS = {
+    "navigation_timeout_ms",
+    "decline_cookies",
+    "solve_cloudflare",
+    "solve_datadome",
+    "solve_perimeterx",
+    "solve_recaptcha",
+}
+
+
+class _Launched(Protocol):
+    config: SessionConfig
+    profile: BrowserProfile
+
+
+@dataclass
+class _SharedBrowser:
+    config: SessionConfig
+    profile: BrowserProfile
+    launch: asyncio.Task[WebSkrapSession]
+    sessions: int = 0
+
+    def usable(self) -> bool:
+        """False once the launch failed or the browser went away."""
+        if not self.launch.done():
+            return True
+        if self.launch.cancelled() or self.launch.exception() is not None:
+            return False
+        return not self.launch.result().browser.connection.closed
+
+
+def can_share_browser(config: SessionConfig) -> bool:
+    """True when a session with ``config`` can be one context of a shared browser."""
+    return config.launch_headless and config.user_data_dir is None and config.storage_state is None
+
+
+def same_launch_options(
+    launched: _Launched, config: SessionConfig, profile: BrowserProfile
+) -> bool:
+    """True when ``launched`` was opened with ``profile`` and ``config`` minus per-call options."""
+    options = config.model_dump(exclude=_PER_CALL_OPTIONS)
+    return (
+        launched.profile == profile
+        and launched.config.model_dump(exclude=_PER_CALL_OPTIONS) == options
+    )
 
 
 class WebSkrapClient:
@@ -55,6 +103,13 @@ class WebSkrapClient:
         default_config: Config used when a call passes none.
         profiles: Extra named profiles, resolvable by name alongside the
             bundled ones.
+        share_browser: Run headless sessions with the same config and profile
+            as separate contexts of one Chromium, instead of one Chromium
+            each. Eight sessions then need about a third of the memory.
+            Cookies and storage stay separate, but sessions share
+            ``session.browser``: closing it or a browser crash ends them all.
+            Sessions with ``user_data_dir`` or ``storage_state``, headed ones
+            and those on a virtual display keep their own browser.
 
     Attributes:
         default_config: The fallback :class:`~webskrap.config.models.SessionConfig`.
@@ -66,6 +121,7 @@ class WebSkrapClient:
         *,
         default_config: SessionConfig | None = None,
         profiles: Mapping[str, BrowserProfile] | None = None,
+        share_browser: bool = False,
     ) -> None:
         """Configure the client without starting anything.
 
@@ -82,6 +138,8 @@ class WebSkrapClient:
         self._sessions: dict[str, WebSkrapSession] = {}
         self._ua_cache: dict[tuple[str, bool], str] = {}
         self._ua_lock = asyncio.Lock()
+        self._share_browser = share_browser
+        self._shared: list[_SharedBrowser] = []
 
     async def __aenter__(self) -> WebSkrapClient:
         """Enter the client; browsers still start on first use, not here."""
@@ -559,6 +617,58 @@ class WebSkrapClient:
     ) -> WebSkrapSession:
         if config.geoip:
             profile = await asyncio.to_thread(geoip.localize, profile, config)
+        if self._share_browser and can_share_browser(config):
+            return await self._open_context(name, config, profile)
+        return await self._launch_session(name, config, profile)
+
+    async def _open_context(
+        self, name: str, config: SessionConfig, profile: BrowserProfile
+    ) -> WebSkrapSession:
+        """Open a session as a context of a shared browser, launching one if needed."""
+        for shared in self._shared:
+            if shared.usable() and same_launch_options(shared, config, profile):
+                break
+        else:
+            shared = _SharedBrowser(
+                config.model_copy(deep=True),
+                profile.model_copy(deep=True),
+                asyncio.create_task(self._launch_session(name, config, profile)),
+            )
+            self._shared.append(shared)
+        shared.sessions += 1
+        try:
+            owner = await asyncio.shield(shared.launch)
+            context = await owner.browser.connection.send(
+                "Target.createBrowserContext", {"disposeOnDetach": True}
+            )
+        except BaseException:
+            with CancelScope(shield=True):
+                await self._release_shared(shared)
+            raise
+        return WebSkrapSession(
+            name=name,
+            browser=owner.browser,
+            config=config,
+            profile=profile,
+            context_id=context["browserContextId"],
+            guard=owner.guard,
+            release=partial(self._release_shared, shared),
+        )
+
+    async def _release_shared(self, shared: _SharedBrowser) -> None:
+        """Close a shared browser when its last session is gone."""
+        shared.sessions -= 1
+        if shared.sessions:
+            return
+        self._shared.remove(shared)
+        with suppress(Exception):
+            await shared.launch
+        if not shared.launch.cancelled() and shared.launch.exception() is None:
+            await shared.launch.result().close()
+
+    async def _launch_session(
+        self, name: str, config: SessionConfig, profile: BrowserProfile
+    ) -> WebSkrapSession:
         try:
             gpu = effective_gpu(config.gpu, virtual_display=config.uses_virtual_display())
             args = config.model_copy(update={"gpu": gpu}).browser_args(profile)

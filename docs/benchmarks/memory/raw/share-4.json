@@ -1,0 +1,121 @@
+{
+ "source": "src/webskrap",
+ "launch_args": [],
+ "share_browser": true,
+ "load_average": [
+  11.1904296875,
+  9.92724609375,
+  13.8955078125
+ ],
+ "metrics": {
+  "sessions8_ms": [
+   6300.59
+  ],
+  "sessions8_peak_mb": [
+   1324.31
+  ],
+  "sessions8_average_mb": [
+   708.65
+  ],
+  "sessions8_idle_mb": [
+   526.4
+  ],
+  "sessions8_processes": [
+   23
+  ]
+ },
+ "breakdown": {
+  "sessions8": {
+   "browser": {
+    "count": 1,
+    "Pss": 165.4,
+    "SwapPss": 0.0,
+    "Pss_Anon": 85.5,
+    "Pss_File": 76.7,
+    "Pss_Shmem": 3.2,
+    "total": 165.4,
+    "private": 142.6
+   },
+   "utility:network": {
+    "count": 1,
+    "Pss": 43.7,
+    "SwapPss": 0.0,
+    "Pss_Anon": 27.1,
+    "Pss_File": 16.5,
+    "Pss_Shmem": 0.2,
+    "total": 43.7,
+    "private": 30.0
+   },
+   "zygote": {
+    "count": 3,
+    "Pss": 25.1,
+    "SwapPss": 0.0,
+    "Pss_Anon": 8.0,
+    "Pss_File": 17.1,
+    "Pss_Shmem": 0.0,
+    "total": 25.1,
+    "private": 1.2
+   },
+   "renderer": {
+    "count": 12,
+    "Pss": 161.7,
+    "SwapPss": 0.0,
+    "Pss_Anon": 103.4,
+    "Pss_File": 57.7,
+    "Pss_Shmem": 0.1,
+    "total": 161.7,
+    "private": 93.2
+   },
+   "renderer:webui": {
+    "count": 1,
+    "Pss": 40.7,
+    "SwapPss": 0.0,
+    "Pss_Anon": 18.5,
+    "Pss_File": 22.2,
+    "Pss_Shmem": 0.0,
+    "total": 40.7,
+    "private": 27.4
+   },
+   "utility:storage": {
+    "count": 1,
+    "Pss": 7.0,
+    "SwapPss": 0.0,
+    "Pss_Anon": 3.7,
+    "Pss_File": 3.3,
+    "Pss_Shmem": 0.0,
+    "total": 7.0,
+    "private": 3.0
+   },
+   "gpu-process": {
+    "count": 1,
+    "Pss": 75.3,
+    "SwapPss": 0.0,
+    "Pss_Anon": 27.5,
+    "Pss_File": 45.7,
+    "Pss_Shmem": 2.1,
+    "total": 75.3,
+    "private": 63.4
+   },
+   "broker": {
+    "count": 1,
+    "Pss": 5.7,
+    "SwapPss": 0.0,
+    "Pss_Anon": 5.4,
+    "Pss_File": 0.2,
+    "Pss_Shmem": 0.0,
+    "total": 5.7,
+    "private": 0.6
+   },
+   "crashpad": {
+    "count": 2,
+    "Pss": 1.8,
+    "SwapPss": 0.0,
+    "Pss_Anon": 0.6,
+    "Pss_File": 1.1,
+    "Pss_Shmem": 0.0,
+    "total": 1.8,
+    "private": 0.8
+   }
+  }
+ }
+}

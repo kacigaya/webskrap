@@ -1,0 +1,763 @@
+{
+ "source": "src/webskrap",
+ "launch_args": [],
+ "share_browser": false,
+ "load_average": [
+  34.69677734375,
+  31.845703125,
+  22.83349609375
+ ],
+ "metrics": {
+  "blank_idle_mb": [
+   375.5
+  ],
+  "blank_processes": [
+   15
+  ],
+  "single_sequential_ms": [
+   8070.25
+  ],
+  "single_sequential_peak_mb": [
+   429.22
+  ],
+  "single_sequential_average_mb": [
+   394.26
+  ],
+  "single_idle_mb": [
+   383.5
+  ],
+  "single_processes": [
+   15
+  ],
+  "single_burst8_ms": [
+   6816.25
+  ],
+  "single_burst8_peak_mb": [
+   536.92
+  ],
+  "single_burst8_average_mb": [
+   459.84
+  ],
+  "sessions8_ms": [
+   10702.99
+  ],
+  "sessions8_peak_mb": [
+   1586.53
+  ],
+  "sessions8_average_mb": [
+   908.7
+  ],
+  "sessions8_idle_mb": [
+   1508.0
+  ],
+  "sessions8_processes": [
+   120
+  ],
+  "fetch8_ms": [
+   6819.64
+  ],
+  "fetch8_peak_mb": [
+   1252.15
+  ],
+  "fetch8_average_mb": [
+   455.26
+  ],
+  "mcp_unnamed8_ms": [
+   23256.87
+  ],
+  "mcp_unnamed8_peak_mb": [
+   1245.45
+  ],
+  "mcp_unnamed8_average_mb": [
+   614.98
+  ],
+  "mcp_unnamed8_idle_mb": [
+   418.1
+  ],
+  "mcp_unnamed8_processes": [
+   14
+  ],
+  "mcp_mixed8_ms": [
+   19692.44
+  ],
+  "mcp_mixed8_peak_mb": [
+   1294.03
+  ],
+  "mcp_mixed8_average_mb": [
+   713.25
+  ],
+  "mcp_mixed8_idle_mb": [
+   491.7
+  ],
+  "mcp_mixed8_processes": [
+   21
+  ],
+  "browser1_idle_mb": [
+   338.9
+  ],
+  "browser1_processes": [
+   17
+  ],
+  "browser4_ms": [
+   7220.08
+  ],
+  "browser4_peak_mb": [
+   939.47
+  ],
+  "browser4_average_mb": [
+   600.1
+  ],
+  "browser4_idle_mb": [
+   1177.1
+  ],
+  "browser4_processes": [
+   67
+  ]
+ },
+ "breakdown": {
+  "blank": {
+   "browser": {
+    "count": 1,
+    "Pss": 117.2,
+    "SwapPss": 0.0,
+    "Pss_Anon": 36.6,
+    "Pss_File": 76.2,
+    "Pss_Shmem": 4.4,
+    "total": 117.2,
+    "private": 91.0
+   },
+   "utility:network": {
+    "count": 1,
+    "Pss": 35.0,
+    "SwapPss": 0.0,
+    "Pss_Anon": 16.8,
+    "Pss_File": 18.1,
+    "Pss_Shmem": 0.0,
+    "total": 35.0,
+    "private": 19.4
+   },
+   "zygote": {
+    "count": 3,
+    "Pss": 28.2,
+    "SwapPss": 0.0,
+    "Pss_Anon": 9.7,
+    "Pss_File": 18.4,
+    "Pss_Shmem": 0.0,
+    "total": 28.2,
+    "private": 1.0
+   },
+   "renderer": {
+    "count": 4,
+    "Pss": 76.9,
+    "SwapPss": 0.0,
+    "Pss_Anon": 35.2,
+    "Pss_File": 41.7,
+    "Pss_Shmem": 0.1,
+    "total": 76.9,
+    "private": 28.8
+   },
+   "renderer:webui": {
+    "count": 1,
+    "Pss": 45.2,
+    "SwapPss": 0.0,
+    "Pss_Anon": 19.3,
+    "Pss_File": 25.9,
+    "Pss_Shmem": 0.0,
+    "total": 45.2,
+    "private": 26.1
+   },
+   "utility:storage": {
+    "count": 1,
+    "Pss": 7.2,
+    "SwapPss": 0.0,
+    "Pss_Anon": 3.2,
+    "Pss_File": 3.9,
+    "Pss_Shmem": 0.0,
+    "total": 7.2,
+    "private": 1.5
+   },
+   "gpu-process": {
+    "count": 1,
+    "Pss": 58.5,
+    "SwapPss": 0.0,
+    "Pss_Anon": 23.1,
+    "Pss_File": 32.4,
+    "Pss_Shmem": 3.1,
+    "total": 58.5,
+    "private": 44.2
+   },
+   "broker": {
+    "count": 1,
+    "Pss": 5.8,
+    "SwapPss": 0.0,
+    "Pss_Anon": 5.4,
+    "Pss_File": 0.4,
+    "Pss_Shmem": 0.0,
+    "total": 5.8,
+    "private": 0.6
+   },
+   "crashpad": {
+    "count": 2,
+    "Pss": 1.5,
+    "SwapPss": 0.0,
+    "Pss_Anon": 0.6,
+    "Pss_File": 0.9,
+    "Pss_Shmem": 0.0,
+    "total": 1.5,
+    "private": 0.8
+   }
+  },
+  "single": {
+   "browser": {
+    "count": 1,
+    "Pss": 123.1,
+    "SwapPss": 0.0,
+    "Pss_Anon": 38.9,
+    "Pss_File": 78.8,
+    "Pss_Shmem": 5.4,
+    "total": 123.1,
+    "private": 96.2
+   },
+   "utility:network": {
+    "count": 1,
+    "Pss": 37.5,
+    "SwapPss": 0.0,
+    "Pss_Anon": 19.1,
+    "Pss_File": 18.4,
+    "Pss_Shmem": 0.1,
+    "total": 37.5,
+    "private": 21.6
+   },
+   "zygote": {
+    "count": 3,
+    "Pss": 28.0,
+    "SwapPss": 0.0,
+    "Pss_Anon": 9.7,
+    "Pss_File": 18.4,
+    "Pss_Shmem": 0.0,
+    "total": 28.0,
+    "private": 1.0
+   },
+   "renderer": {
+    "count": 4,
+    "Pss": 75.7,
+    "SwapPss": 0.0,
+    "Pss_Anon": 33.9,
+    "Pss_File": 41.6,
+    "Pss_Shmem": 0.1,
+    "total": 75.7,
+    "private": 27.6
+   },
+   "renderer:webui": {
+    "count": 1,
+    "Pss": 44.2,
+    "SwapPss": 0.0,
+    "Pss_Anon": 18.5,
+    "Pss_File": 25.7,
+    "Pss_Shmem": 0.0,
+    "total": 44.2,
+    "private": 25.1
+   },
+   "utility:storage": {
+    "count": 1,
+    "Pss": 7.5,
+    "SwapPss": 0.0,
+    "Pss_Anon": 3.3,
+    "Pss_File": 4.2,
+    "Pss_Shmem": 0.0,
+    "total": 7.5,
+    "private": 1.6
+   },
+   "gpu-process": {
+    "count": 1,
+    "Pss": 60.2,
+    "SwapPss": 0.0,
+    "Pss_Anon": 24.1,
+    "Pss_File": 32.8,
+    "Pss_Shmem": 3.3,
+    "total": 60.2,
+    "private": 45.3
+   },
+   "broker": {
+    "count": 1,
+    "Pss": 5.8,
+    "SwapPss": 0.0,
+    "Pss_Anon": 5.4,
+    "Pss_File": 0.4,
+    "Pss_Shmem": 0.0,
+    "total": 5.8,
+    "private": 0.6
+   },
+   "crashpad": {
+    "count": 2,
+    "Pss": 1.5,
+    "SwapPss": 0.0,
+    "Pss_Anon": 0.6,
+    "Pss_File": 0.9,
+    "Pss_Shmem": 0.0,
+    "total": 1.5,
+    "private": 0.8
+   }
+  },
+  "sessions8": {
+   "browser": {
+    "count": 8,
+    "Pss": 428.1,
+    "SwapPss": 0.0,
+    "Pss_Anon": 299.7,
+    "Pss_File": 89.8,
+    "Pss_Shmem": 38.8,
+    "total": 428.1,
+    "private": 320.7
+   },
+   "utility:network": {
+    "count": 8,
+    "Pss": 157.1,
+    "SwapPss": 0.0,
+    "Pss_Anon": 136.9,
+    "Pss_File": 20.0,
+    "Pss_Shmem": 0.8,
+    "total": 157.1,
+    "private": 138.0
+   },
+   "zygote": {
+    "count": 24,
+    "Pss": 97.6,
+    "SwapPss": 0.0,
+    "Pss_Anon": 77.6,
+    "Pss_File": 19.2,
+    "Pss_Shmem": 0.0,
+    "total": 97.6,
+    "private": 8.0
+   },
+   "renderer": {
+    "count": 32,
+    "Pss": 317.6,
+    "SwapPss": 0.0,
+    "Pss_Anon": 273.6,
+    "Pss_File": 43.2,
+    "Pss_Shmem": 0.8,
+    "total": 317.6,
+    "private": 217.7
+   },
+   "renderer:webui": {
+    "count": 8,
+    "Pss": 170.2,
+    "SwapPss": 0.0,
+    "Pss_Anon": 143.9,
+    "Pss_File": 25.6,
+    "Pss_Shmem": 0.0,
+    "total": 170.2,
+    "private": 130.1
+   },
+   "utility:storage": {
+    "count": 8,
+    "Pss": 30.5,
+    "SwapPss": 0.0,
+    "Pss_Anon": 25.9,
+    "Pss_File": 4.0,
+    "Pss_Shmem": 0.0,
+    "total": 30.5,
+    "private": 11.6
+   },
+   "gpu-process": {
+    "count": 8,
+    "Pss": 257.3,
+    "SwapPss": 0.0,
+    "Pss_Anon": 191.1,
+    "Pss_File": 33.6,
+    "Pss_Shmem": 32.6,
+    "total": 257.3,
+    "private": 160.8
+   },
+   "broker": {
+    "count": 8,
+    "Pss": 44.0,
+    "SwapPss": 0.0,
+    "Pss_Anon": 43.5,
+    "Pss_File": 0.8,
+    "Pss_Shmem": 0.0,
+    "total": 44.0,
+    "private": 5.1
+   },
+   "crashpad": {
+    "count": 16,
+    "Pss": 5.6,
+    "SwapPss": 0.0,
+    "Pss_Anon": 4.8,
+    "Pss_File": 0.8,
+    "Pss_Shmem": 0.0,
+    "total": 5.6,
+    "private": 4.8
+   }
+  },
+  "mcp_unnamed8": {
+   "browser": {
+    "count": 1,
+    "Pss": 159.9,
+    "SwapPss": 0.0,
+    "Pss_Anon": 77.5,
+    "Pss_File": 78.7,
+    "Pss_Shmem": 3.6,
+    "total": 159.9,
+    "private": 132.9
+   },
+   "utility:network": {
+    "count": 1,
+    "Pss": 39.7,
+    "SwapPss": 0.0,
+    "Pss_Anon": 20.3,
+    "Pss_File": 19.3,
+    "Pss_Shmem": 0.1,
+    "total": 39.7,
+    "private": 23.2
+   },
+   "zygote": {
+    "count": 3,
+    "Pss": 29.0,
+    "SwapPss": 0.0,
+    "Pss_Anon": 10.2,
+    "Pss_File": 18.7,
+    "Pss_Shmem": 0.0,
+    "total": 29.0,
+    "private": 1.2
+   },
+   "renderer": {
+    "count": 3,
+    "Pss": 66.0,
+    "SwapPss": 0.0,
+    "Pss_Anon": 28.3,
+    "Pss_File": 37.6,
+    "Pss_Shmem": 0.1,
+    "total": 66.0,
+    "private": 22.8
+   },
+   "renderer:webui": {
+    "count": 1,
+    "Pss": 45.2,
+    "SwapPss": 0.0,
+    "Pss_Anon": 18.4,
+    "Pss_File": 26.7,
+    "Pss_Shmem": 0.0,
+    "total": 45.2,
+    "private": 24.9
+   },
+   "utility:storage": {
+    "count": 1,
+    "Pss": 9.2,
+    "SwapPss": 0.0,
+    "Pss_Anon": 4.0,
+    "Pss_File": 5.1,
+    "Pss_Shmem": 0.0,
+    "total": 9.2,
+    "private": 2.1
+   },
+   "gpu-process": {
+    "count": 1,
+    "Pss": 61.7,
+    "SwapPss": 0.0,
+    "Pss_Anon": 25.9,
+    "Pss_File": 33.3,
+    "Pss_Shmem": 2.5,
+    "total": 61.7,
+    "private": 47.2
+   },
+   "broker": {
+    "count": 1,
+    "Pss": 5.9,
+    "SwapPss": 0.0,
+    "Pss_Anon": 5.4,
+    "Pss_File": 0.4,
+    "Pss_Shmem": 0.0,
+    "total": 5.9,
+    "private": 0.6
+   },
+   "crashpad": {
+    "count": 2,
+    "Pss": 1.5,
+    "SwapPss": 0.0,
+    "Pss_Anon": 0.6,
+    "Pss_File": 0.9,
+    "Pss_Shmem": 0.0,
+    "total": 1.5,
+    "private": 0.8
+   }
+  },
+  "mcp_mixed8": {
+   "browser": {
+    "count": 1,
+    "Pss": 172.1,
+    "SwapPss": 0.0,
+    "Pss_Anon": 93.8,
+    "Pss_File": 75.4,
+    "Pss_Shmem": 2.9,
+    "total": 172.1,
+    "private": 148.9
+   },
+   "utility:network": {
+    "count": 1,
+    "Pss": 44.4,
+    "SwapPss": 0.0,
+    "Pss_Anon": 27.2,
+    "Pss_File": 17.1,
+    "Pss_Shmem": 0.1,
+    "total": 44.4,
+    "private": 30.1
+   },
+   "zygote": {
+    "count": 3,
+    "Pss": 25.3,
+    "SwapPss": 0.0,
+    "Pss_Anon": 8.2,
+    "Pss_File": 17.0,
+    "Pss_Shmem": 0.0,
+    "total": 25.3,
+    "private": 1.0
+   },
+   "renderer": {
+    "count": 10,
+    "Pss": 139.4,
+    "SwapPss": 0.0,
+    "Pss_Anon": 84.8,
+    "Pss_File": 54.3,
+    "Pss_Shmem": 0.1,
+    "total": 139.4,
+    "private": 75.0
+   },
+   "renderer:webui": {
+    "count": 1,
+    "Pss": 36.4,
+    "SwapPss": 0.0,
+    "Pss_Anon": 13.5,
+    "Pss_File": 22.9,
+    "Pss_Shmem": 0.0,
+    "total": 36.4,
+    "private": 22.4
+   },
+   "utility:storage": {
+    "count": 1,
+    "Pss": 7.4,
+    "SwapPss": 0.0,
+    "Pss_Anon": 3.9,
+    "Pss_File": 3.5,
+    "Pss_Shmem": 0.0,
+    "total": 7.4,
+    "private": 3.0
+   },
+   "gpu-process": {
+    "count": 1,
+    "Pss": 59.5,
+    "SwapPss": 0.0,
+    "Pss_Anon": 26.3,
+    "Pss_File": 31.3,
+    "Pss_Shmem": 1.9,
+    "total": 59.5,
+    "private": 47.6
+   },
+   "broker": {
+    "count": 1,
+    "Pss": 5.7,
+    "SwapPss": 0.0,
+    "Pss_Anon": 5.4,
+    "Pss_File": 0.3,
+    "Pss_Shmem": 0.0,
+    "total": 5.7,
+    "private": 0.6
+   },
+   "crashpad": {
+    "count": 2,
+    "Pss": 1.5,
+    "SwapPss": 0.0,
+    "Pss_Anon": 0.6,
+    "Pss_File": 0.9,
+    "Pss_Shmem": 0.0,
+    "total": 1.5,
+    "private": 0.8
+   }
+  },
+  "browser1": {
+   "browser": {
+    "count": 1,
+    "Pss": 86.5,
+    "SwapPss": 0.0,
+    "Pss_Anon": 40.6,
+    "Pss_File": 41.1,
+    "Pss_Shmem": 4.8,
+    "total": 86.5,
+    "private": 49.9
+   },
+   "utility:network": {
+    "count": 1,
+    "Pss": 27.6,
+    "SwapPss": 0.0,
+    "Pss_Anon": 17.6,
+    "Pss_File": 9.6,
+    "Pss_Shmem": 0.4,
+    "total": 27.6,
+    "private": 18.1
+   },
+   "zygote": {
+    "count": 3,
+    "Pss": 21.2,
+    "SwapPss": 0.0,
+    "Pss_Anon": 11.0,
+    "Pss_File": 10.3,
+    "Pss_Shmem": 0.0,
+    "total": 21.2,
+    "private": 1.2
+   },
+   "utility:unzip": {
+    "count": 2,
+    "Pss": 0.0,
+    "SwapPss": 0.0,
+    "Pss_Anon": 0.0,
+    "Pss_File": 0.0,
+    "Pss_Shmem": 0.0,
+    "total": 0.0,
+    "private": 0.0
+   },
+   "renderer": {
+    "count": 5,
+    "Pss": 133.2,
+    "SwapPss": 0.0,
+    "Pss_Anon": 58.2,
+    "Pss_File": 38.4,
+    "Pss_Shmem": 36.6,
+    "total": 133.2,
+    "private": 88.9
+   },
+   "renderer:webui": {
+    "count": 1,
+    "Pss": 32.5,
+    "SwapPss": 0.0,
+    "Pss_Anon": 18.8,
+    "Pss_File": 13.5,
+    "Pss_Shmem": 0.2,
+    "total": 32.5,
+    "private": 19.0
+   },
+   "utility:storage": {
+    "count": 1,
+    "Pss": 5.1,
+    "SwapPss": 0.0,
+    "Pss_Anon": 2.8,
+    "Pss_File": 2.2,
+    "Pss_Shmem": 0.1,
+    "total": 5.1,
+    "private": 1.5
+   },
+   "gpu-process": {
+    "count": 1,
+    "Pss": 31.5,
+    "SwapPss": 0.0,
+    "Pss_Anon": 17.6,
+    "Pss_File": 7.3,
+    "Pss_Shmem": 6.6,
+    "total": 31.5,
+    "private": 11.6
+   },
+   "crashpad": {
+    "count": 2,
+    "Pss": 1.3,
+    "SwapPss": 0.0,
+    "Pss_Anon": 0.7,
+    "Pss_File": 0.7,
+    "Pss_Shmem": 0.0,
+    "total": 1.3,
+    "private": 0.8
+   }
+  },
+  "browser4": {
+   "browser": {
+    "count": 4,
+    "Pss": 258.5,
+    "SwapPss": 0.0,
+    "Pss_Anon": 170.2,
+    "Pss_File": 70.5,
+    "Pss_Shmem": 17.8,
+    "total": 258.5,
+    "private": 188.2
+   },
+   "utility:network": {
+    "count": 4,
+    "Pss": 87.6,
+    "SwapPss": 0.0,
+    "Pss_Anon": 71.1,
+    "Pss_File": 15.0,
+    "Pss_Shmem": 1.5,
+    "total": 87.6,
+    "private": 72.0
+   },
+   "zygote": {
+    "count": 12,
+    "Pss": 60.8,
+    "SwapPss": 0.0,
+    "Pss_Anon": 44.7,
+    "Pss_File": 16.1,
+    "Pss_Shmem": 0.0,
+    "total": 60.8,
+    "private": 4.5
+   },
+   "utility:unzip": {
+    "count": 3,
+    "Pss": 7.2,
+    "SwapPss": 0.0,
+    "Pss_Anon": 6.0,
+    "Pss_File": 1.2,
+    "Pss_Shmem": 0.1,
+    "total": 7.2,
+    "private": 3.4
+   },
+   "renderer": {
+    "count": 24,
+    "Pss": 534.6,
+    "SwapPss": 0.0,
+    "Pss_Anon": 278.3,
+    "Pss_File": 56.6,
+    "Pss_Shmem": 199.9,
+    "total": 534.6,
+    "private": 426.8
+   },
+   "renderer:webui": {
+    "count": 4,
+    "Pss": 90.6,
+    "SwapPss": 0.0,
+    "Pss_Anon": 73.4,
+    "Pss_File": 16.3,
+    "Pss_Shmem": 0.8,
+    "total": 90.6,
+    "private": 68.5
+   },
+   "utility:storage": {
+    "count": 4,
+    "Pss": 14.6,
+    "SwapPss": 0.0,
+    "Pss_Anon": 11.2,
+    "Pss_File": 3.0,
+    "Pss_Shmem": 0.4,
+    "total": 14.6,
+    "private": 6.0
+   },
+   "gpu-process": {
+    "count": 4,
+    "Pss": 119.6,
+    "SwapPss": 0.0,
+    "Pss_Anon": 73.7,
+    "Pss_File": 10.4,
+    "Pss_Shmem": 35.3,
+    "total": 119.6,
+    "private": 55.2
+   },
+   "crashpad": {
+    "count": 8,
+    "Pss": 3.6,
+    "SwapPss": 0.0,
+    "Pss_Anon": 2.8,
+    "Pss_File": 0.8,
+    "Pss_Shmem": 0.0,
+    "total": 3.6,
+    "private": 2.8
+   }
+  }
+ }
+}

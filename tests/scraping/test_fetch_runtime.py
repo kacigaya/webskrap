@@ -100,7 +100,7 @@ async def test_last_unnamed_browser_stays_warm_then_expires(runtime, monkeypatch
     await sleep(0.2)
     other.browser.close.assert_awaited_once()
     assert runtime.client._sessions == {}
-    assert runtime._transient == {}
+    assert runtime._pools == {}
 
 
 async def test_warm_browser_forgets_host_verdicts_between_fetches(runtime, monkeypatch) -> None:
@@ -153,7 +153,7 @@ async def test_failed_launch_keeps_the_warm_browser_and_no_empty_pool(runtime, m
         async with runtime.use(None, SessionConfig(channel="chrome"), profile):
             pass
     warm.browser.close.assert_not_awaited()
-    assert len(runtime._transient) == 1
+    assert len(runtime._pools) == 1
     await runtime.close()
 
 
@@ -170,11 +170,11 @@ async def test_idle_close_errors_are_logged_and_other_pools_never_fail_a_fetch(
     warm.browser.close.assert_awaited_once()
     other.browser.close.assert_not_awaited()
     other.browser.close.side_effect = RuntimeError("close failed")
-    (name,) = runtime._transient
+    (name,) = runtime._pools
     runtime._expire(name)
     await asyncio.gather(*runtime._cleanup)
     assert "could not close idle fetch browser" in caplog.text
-    assert runtime._transient == {}
+    assert runtime._pools == {}
     await runtime.close()
 
 
@@ -210,7 +210,7 @@ async def test_cancelling_a_fetch_never_stops_retiring_an_idle_browser(
     assert runtime.client._sessions == {}
 
 
-async def test_named_pool_never_reuses_unnamed_or_incompatible_sessions(runtime, tmp_path) -> None:
+async def test_named_pool_never_reuses_incompatible_sessions(runtime, tmp_path) -> None:
     config = SessionConfig()
     profile = get_profile(None)
     try:
@@ -220,7 +220,8 @@ async def test_named_pool_never_reuses_unnamed_or_incompatible_sessions(runtime,
             assert peer.browser is first.browser
             assert peer._context_id != first._context_id
         async with runtime.use(None, config, profile) as unnamed:
-            assert unnamed.browser is not first.browser
+            assert unnamed.browser is first.browser
+            assert unnamed._context_id != first._context_id
         async with runtime.use("different", SessionConfig(channel="chrome"), profile) as different:
             assert different.browser is not first.browser
         async with runtime.use("profile", config, get_profile("mobile-chrome")) as mobile:
@@ -243,6 +244,60 @@ async def test_named_pool_never_reuses_unnamed_or_incompatible_sessions(runtime,
         await runtime.close()
     assert first._closed and peer._closed
     first.browser.close.assert_awaited_once()
+
+
+async def test_unnamed_fetch_shares_open_named_browser_without_closing_it(runtime) -> None:
+    config, profile = SessionConfig(), get_profile(None)
+    async with runtime.use("keep", config, profile) as named:
+        pass
+    async with runtime.use(None, config, profile) as unnamed:
+        assert unnamed.browser is named.browser
+    named.browser.close.assert_not_awaited()
+    async with runtime.use("keep", config, profile) as again:
+        assert again.browser is named.browser
+        assert again._context_id == named._context_id
+
+
+async def test_named_session_adopts_warm_browser_and_it_never_expires(runtime, monkeypatch) -> None:
+    monkeypatch.setattr(module, "POOL_IDLE_S", 0.05)
+    config, profile = SessionConfig(), get_profile(None)
+    async with runtime.use(None, config, profile) as warm:
+        pass
+    async with runtime.use("keep", config, profile) as named:
+        assert named.browser is warm.browser
+    await sleep(0.2)
+    named.browser.close.assert_not_awaited()
+    assert await runtime.close_session("keep")
+    named.browser.close.assert_awaited_once()
+    assert runtime._pools == {}
+
+
+async def test_browser_stays_warm_when_an_unnamed_fetch_outlives_the_name(
+    runtime, monkeypatch
+) -> None:
+    monkeypatch.setattr(module, "POOL_IDLE_S", 60)
+    config, profile = SessionConfig(), get_profile(None)
+    async with runtime.use("keep", config, profile) as named:
+        pass
+    async with runtime.use(None, config, profile):
+        assert await runtime.close_session("keep")
+    named.browser.close.assert_not_awaited()
+    async with runtime.use(None, config, profile) as again:
+        assert again.browser is named.browser
+    await runtime.close()
+    named.browser.close.assert_awaited_once()
+
+
+async def test_unnamed_fetch_leaves_no_host_verdicts_to_a_named_browser(runtime) -> None:
+    config, profile = SessionConfig(), get_profile(None)
+    async with runtime.use("keep", config, profile):
+        pass
+    (owner,) = runtime.client._sessions.values()
+    owner.guard = PrivateNetGuard(Isolation.PAUSE_ALL)
+    async with runtime.use(None, config, profile):
+        owner.guard._lookups["example.com"] = (float("inf"), asyncio.Future())
+    assert owner.guard._lookups == {}
+    await runtime.close()
 
 
 async def test_unnamed_pool_keeps_incompatible_settings_separate(runtime, tmp_path) -> None:
@@ -512,7 +567,7 @@ async def test_shutdown_releases_named_context_opening_during_shutdown(
     with pytest.raises(WebSkrapError, match="runtime is closed"):
         await borrowing
     await closing
-    assert runtime._entries == runtime._named == runtime.client._sessions == {}
+    assert runtime._entries == runtime._pools == runtime.client._sessions == {}
 
 
 async def test_cancelled_named_launch_is_reaped_and_slot_reusable(runtime, monkeypatch) -> None:

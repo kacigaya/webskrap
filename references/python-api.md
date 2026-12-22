@@ -61,6 +61,10 @@ for each URL. Close it with `await client.close_session("batch")`, or let the
 client context close it. Session names belong to one client. Use separate
 sessions for unrelated callers.
 
+`WebSkrapClient(share_browser=True)` runs headless sessions with the same config
+and profile in one Chromium, each in its own context. This cuts memory when many
+sessions stay open. A browser crash then ends all of them.
+
 ## Pages you drive yourself
 
 `session.new_page()` returns a CDP page with the session's profile and policies

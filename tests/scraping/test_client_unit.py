@@ -1292,3 +1292,110 @@ async def test_macos_rejects_wrong_display_and_stops_helper(monkeypatch):
         await client._create_session("mac", SessionConfig(virtual_display=True), get_profile(None))
     placement.assert_awaited_once()
     assert displays[0].stopped == 1
+
+
+class _SharedLaunches:
+    """Replaces ``_launch_session`` with fakes that hand out browser contexts."""
+
+    def __init__(self, client: WebSkrapClient, monkeypatch: pytest.MonkeyPatch) -> None:
+        self.browsers: list[MagicMock] = []
+        self.error: Exception | None = None
+        monkeypatch.setattr(client, "_launch_session", self._launch)
+
+    async def _launch(self, name: str, config: SessionConfig, profile: Any) -> WebSkrapSession:
+        await asyncio.sleep(0)
+        if self.error is not None:
+            raise self.error
+        browser = _fake_browser()
+        browser.connection.closed = False
+        contexts = iter(range(100))
+        browser.connection.send = AsyncMock(
+            side_effect=lambda method, *_args, **_options: (
+                {"browserContextId": f"{len(self.browsers)}-{next(contexts)}"}
+                if method == "Target.createBrowserContext"
+                else {}
+            )
+        )
+        self.browsers.append(browser)
+        return WebSkrapSession(name=name, browser=browser, config=config, profile=profile)
+
+
+async def test_sessions_keep_their_own_browser_by_default(monkeypatch) -> None:
+    async with WebSkrapClient() as client:
+        launches = _SharedLaunches(client, monkeypatch)
+        first, second = await asyncio.gather(client.session("a"), client.session("b"))
+        assert first.browser is not second.browser
+        assert first._context_id is None
+        assert len(launches.browsers) == 2
+
+
+async def test_shared_browser_closes_with_its_last_session(monkeypatch) -> None:
+    async with WebSkrapClient(share_browser=True) as client:
+        launches = _SharedLaunches(client, monkeypatch)
+        first, second = await asyncio.gather(
+            client.session("a"), client.session("b", config=SessionConfig(decline_cookies=True))
+        )
+        (browser,) = launches.browsers
+        assert first.browser is second.browser is browser
+        assert first._context_id != second._context_id
+        assert second.config.decline_cookies
+        await first.close()
+        browser.connection.send.assert_awaited_with(
+            "Target.disposeBrowserContext", {"browserContextId": first._context_id}, timeout_s=5
+        )
+        browser.close.assert_not_awaited()
+        assert await client.close_session("b")
+        browser.close.assert_awaited_once()
+        assert (await client.session("a")).browser is not browser
+
+
+async def test_shared_browser_is_never_lent_to_incompatible_sessions(monkeypatch, tmp_path) -> None:
+    async with WebSkrapClient(share_browser=True) as client:
+        launches = _SharedLaunches(client, monkeypatch)
+        await client.session("base")
+        for index, config in enumerate(
+            (
+                SessionConfig(channel="chrome"),
+                SessionConfig(proxy=ProxyConfig(server="http://127.0.0.1:1")),
+                SessionConfig(headless=False),
+                SessionConfig(virtual_display=True),
+                SessionConfig(user_data_dir=tmp_path),
+                SessionConfig(storage_state={"cookies": []}),
+            )
+        ):
+            await client.session(str(index), config=config)
+        await client.session("profile", profile="mobile-chrome")
+        assert len(launches.browsers) == 8
+
+
+async def test_crashed_or_failed_shared_browser_is_replaced(monkeypatch) -> None:
+    client = WebSkrapClient(share_browser=True)
+    launches = _SharedLaunches(client, monkeypatch)
+    launches.error = WebSkrapError("no browser", code=ErrorCode.BROWSER_LAUNCH)
+    failed = await asyncio.gather(client.session("a"), client.session("b"), return_exceptions=True)
+    assert [str(error) for error in failed] == ["no browser", "no browser"]
+    assert client._shared == []
+    launches.error = None
+    first = await client.session("a")
+    first.browser.connection.closed = True
+    first.browser.connection.send.side_effect = WebSkrapError("closed")
+    second = await client.session("b")
+    assert second.browser is not first.browser
+    await client.close()
+    for browser in launches.browsers:
+        browser.close.assert_awaited_once()
+    assert client._shared == []
+
+
+async def test_failed_context_releases_the_shared_browser(monkeypatch) -> None:
+    async with WebSkrapClient(share_browser=True) as client:
+        launches = _SharedLaunches(client, monkeypatch)
+        first = await client.session("a")
+        first.browser.connection.send.side_effect = WebSkrapError("refused")
+        with pytest.raises(WebSkrapError, match="refused"):
+            await client.session("b")
+        launches.browsers[0].close.assert_not_awaited()
+        with pytest.raises(WebSkrapError, match="refused"):
+            await first.close()
+        launches.browsers[0].close.assert_awaited_once()
+        assert await client.close_session("a")

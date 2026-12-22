@@ -27,7 +27,26 @@ from webskrap.scraping.fetch_runtime import FetchRuntime
 pytestmark = pytest.mark.browser
 
 
-@pytest.mark.parametrize("names", [(None, None), ("first", "second")])
+async def test_client_sessions_sharing_a_browser_stay_isolated(
+    test_server: str, sandbox_supported: bool
+) -> None:
+    config = SessionConfig(channel="chromium", chromium_sandbox=sandbox_supported)
+    async with WebSkrapClient(default_config=config, share_browser=True) as client:
+        first, second = await asyncio.gather(client.session("first"), client.session("second"))
+        assert first.browser is second.browser
+        await first.fetch(f"{test_server}/set-cookie")
+        assert "webskrap_test" not in (await second.fetch(f"{test_server}/echo-cookie")).text
+        assert await second.cookies() == []
+        await second.close()
+        assert "webskrap_test" in (await first.fetch(f"{test_server}/echo-cookie")).text
+        with contextlib.suppress(WebSkrapError):
+            await first.browser.connection.send("Browser.crash", timeout_s=5)
+        third = await client.session("third")
+        assert third.browser is not first.browser
+        assert (await third.fetch(test_server)).ok
+
+
+@pytest.mark.parametrize("names", [(None, None), ("first", "second"), ("first", None)])
 async def test_pooled_fetch_contexts_isolate_cookies_and_storage(
     test_server: str, sandbox_supported: bool, names: tuple[str | None, str | None]
 ) -> None:

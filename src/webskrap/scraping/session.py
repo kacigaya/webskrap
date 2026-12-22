@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import time
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager, suppress
 from pathlib import Path
 from typing import Any
@@ -114,11 +114,13 @@ class WebSkrapSession:
         display: VirtualDisplay | None = None,
         context_id: str | None = None,
         guard: PrivateNetGuard | None = None,
+        release: Callable[[], Awaitable[None]] | None = None,
     ) -> None:
         """Adopt a launched browser; :meth:`WebSkrapClient.session` calls this.
 
         Closing the session releases its context, or the entire browser and
-        display when the session owns them.
+        display when the session owns them. ``release`` then gives up its
+        share of a browser the client lent it.
         """
         self.name = name
         self.browser = browser
@@ -127,6 +129,7 @@ class WebSkrapSession:
         self._display = display
         self._context_id = context_id
         self.guard = guard
+        self._release = release
         self._closed = False
 
     async def __aenter__(self) -> WebSkrapSession:
@@ -737,7 +740,7 @@ class WebSkrapSession:
             try:
                 if self._context_id is None:
                     await self.browser.close()
-                else:
+                elif self._release is None or not self.browser.connection.closed:
                     await self.browser.connection.send(
                         "Target.disposeBrowserContext",
                         {"browserContextId": self._context_id},
@@ -747,6 +750,9 @@ class WebSkrapSession:
                 if display is not None:
                     await display.stop_after(exc)
                 raise
+            finally:
+                if self._release is not None:
+                    await self._release()
             if display is not None:
                 await display.stop()
 

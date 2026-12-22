@@ -13,6 +13,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 
+import anyio
 import pytest
 from http_fixtures import CDPHandler
 
@@ -353,3 +354,44 @@ async def test_full_profile_user_agent_comes_with_matching_client_hints(
     assert headers["sec-ch-ua-platform"] == '"Android"'
     assert headers["sec-ch-ua-model"] == '"Pixel 7"'
     assert '"Chromium";v="149"' in headers["sec-ch-ua"]
+
+
+@pytest.mark.parametrize("stage", ["Target.createTarget", "Target.attachToTarget"])
+@pytest.mark.parametrize("cancel", ["asyncio", "anyio"])
+async def test_cancelled_new_page_leaves_no_tab_open(
+    config: SessionConfig, monkeypatch: pytest.MonkeyPatch, stage: str, cancel: str
+) -> None:
+    async with WebSkrapClient(default_config=config) as client:
+        session = await client.session("cancelled")
+        connection = session.browser.connection
+        send = connection.send
+        reached = asyncio.Event()
+
+        async def tracked(method: str, *args: Any, **kwargs: Any) -> dict[str, Any]:
+            if method == stage:
+                reached.set()
+            return await send(method, *args, **kwargs)
+
+        async def pages() -> int:
+            targets = (await send("Target.getTargets"))["targetInfos"]
+            return sum(target["type"] == "page" for target in targets)
+
+        before = await pages()
+        monkeypatch.setattr(connection, "send", tracked)
+        if cancel == "asyncio":
+            opening = asyncio.create_task(session.new_page())
+            await reached.wait()
+            opening.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await opening
+        else:
+            async with anyio.create_task_group() as group:
+                group.start_soon(session.new_page)
+                await reached.wait()
+                group.cancel_scope.cancel()
+        for _ in range(50):
+            if await pages() == before:
+                break
+            await asyncio.sleep(0.05)
+        assert await pages() == before
+        await session.close_page(await session.new_page())

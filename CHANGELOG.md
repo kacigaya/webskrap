@@ -9,6 +9,22 @@ history, so they summarize each release rather than list every change.
 
 ## [Unreleased]
 
+### Added
+
+- `WebSkrapClient(share_browser=True)` runs compatible headless sessions as
+  separate contexts of one Chromium. Off by default.
+
+### Changed
+
+- Named and unnamed headless MCP fetches with the same settings now share one
+  Chromium, each with its own context. They used two before. A browser crash
+  now affects both kinds.
+
+### Fixed
+
+- A fetch or `new_page` cancelled while Chromium was creating its tab left the
+  tab open until the browser closed, at about 7 MB each.
+
 ## [4.6.0] - 2026-12-21
 
 ### Added

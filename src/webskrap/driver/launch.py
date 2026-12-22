@@ -16,6 +16,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Literal
 
+from anyio import CancelScope
+
 from webskrap.driver.cdp import CDPConnection, CDPPage
 from webskrap.driver.popups import PopupGate
 from webskrap.driver.transport import (
@@ -57,7 +59,23 @@ class CDPBrowser:
     _closed: bool = field(default=False, init=False)
 
     async def new_page(self, *, context_id: str | None = None) -> CDPPage:
-        """Create a blank page target and attach to it with a flat session."""
+        """Create a blank page target and attach to it with a flat session.
+
+        A cancelled call closes the page it was creating, which has no other owner.
+        """
+        creation = asyncio.ensure_future(self._create_page(context_id))
+        try:
+            return await asyncio.shield(creation)
+        except asyncio.CancelledError:
+            with CancelScope(shield=True):
+                await asyncio.wait((creation,), timeout=CLOSE_TIMEOUT_S)
+                if not creation.done():
+                    creation.cancel()
+                elif not creation.cancelled() and creation.exception() is None:
+                    await self._discard_target(creation.result().target_id)
+            raise
+
+    async def _create_page(self, context_id: str | None) -> CDPPage:
         params = {"url": "about:blank"}
         if context_id is not None:
             params["browserContextId"] = context_id
@@ -70,10 +88,22 @@ class CDPBrowser:
         finally:
             if self.popups is not None:
                 self.popups.finished()
-        attached = await self.connection.send(
-            "Target.attachToTarget", {"targetId": target["targetId"], "flatten": True}
-        )
+        try:
+            attached = await self.connection.send(
+                "Target.attachToTarget", {"targetId": target["targetId"], "flatten": True}
+            )
+        except BaseException:
+            await self._discard_target(target["targetId"])
+            raise
         return CDPPage(self.connection, attached["sessionId"], target["targetId"])
+
+    async def _discard_target(self, target_id: str) -> None:
+        if self.popups is not None:
+            self.popups.forget(target_id)
+        with contextlib.suppress(WebSkrapError):
+            await self.connection.send(
+                "Target.closeTarget", {"targetId": target_id}, timeout_s=CLOSE_TIMEOUT_S
+            )
 
     async def close(self) -> None:
         """Stop the browser and clean up. Idempotent."""
