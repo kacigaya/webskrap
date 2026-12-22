@@ -39,10 +39,10 @@ What a page's scripts see, compared with mechanical input (`human=False`):
 
 | Signal | Mechanical | Humanizer |
 |---|---|---|
-| Scrolling to an off-screen target | a jump with no `wheel` events | `wheel` events in notch-sized steps with short pauses |
-| Cursor before the click | moves straight to the target center | a curved path of `mousemove` events |
+| Scrolling to an off-screen target | a jump with no `wheel` events | `wheel` events of exactly one notch (120) with short pauses |
+| Cursor before the click | moves straight to the target center | a curved path of `mousemove` events at whole pixels, 4-8 ms apart |
 | Button hold (`mousedown` to `mouseup`) | no pause | 60-140 ms |
-| Typing | `fill`: no key events | each key held 30-90 ms, 40-160 ms apart, with an occasional longer pause |
+| Typing | `fill`: no key events | each key held 30-90 ms, 40-160 ms apart, with an occasional longer pause; Shift is held for capitals and symbols such as `@` |
 
 Before any pointer event, the humanizer checks with `elementFromPoint` that
 nothing covers the exact click point, in the element's own frame and shadow

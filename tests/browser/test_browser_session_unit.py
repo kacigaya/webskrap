@@ -20,7 +20,7 @@ import pytest
 from webskrap import display
 from webskrap.browser import actions, browser_session
 from webskrap.browser import process as browser_process
-from webskrap.config.models import GpuBackend
+from webskrap.config.models import GpuBackend, SessionConfig
 from webskrap.errors import ErrorCode, WebSkrapError
 
 posix_only = pytest.mark.skipif(os.name != "posix", reason="POSIX permission bits")
@@ -735,7 +735,73 @@ def _stub_session_launch(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> lis
     monkeypatch.setattr(
         browser_session, "session_running", lambda _directory, state: state is not None
     )
+
+    @contextlib.asynccontextmanager
+    async def connect(*_args: object, **_kwargs: object):
+        yield object()
+
+    monkeypatch.setattr(browser_session.targets, "connect", connect)
+    monkeypatch.setattr(browser_session.targets, "replace_startup_tab", AsyncMock())
     return launches
+
+
+@pytest.mark.parametrize(
+    ("options", "replaced"),
+    [({}, 0), ({"headless": False}, 1), ({"virtual_display": True}, 1)],
+    ids=["headless", "headed", "virtual display"],
+)
+def test_only_a_browser_with_a_window_gets_its_startup_tab_replaced(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, options: dict[str, bool], replaced: int
+) -> None:
+    monkeypatch.setattr(sys, "platform", "linux")
+    _stub_session_launch(monkeypatch, tmp_path)
+    _stub_virtual_display(monkeypatch)
+
+    asyncio.run(browser_session.open_session("tab", **options))
+    asyncio.run(browser_session.open_session("tab"))
+
+    assert browser_session.targets.replace_startup_tab.await_count == replaced
+
+
+def test_failed_startup_tab_swap_kills_a_browser_without_a_display(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    _stub_session_launch(monkeypatch, tmp_path)
+    kill = Mock()
+    monkeypatch.setattr(browser_session, "kill_browser", kill)
+    browser_session.targets.replace_startup_tab.side_effect = WebSkrapError("no tab")
+
+    with pytest.raises(WebSkrapError, match="no tab"):
+        asyncio.run(browser_session.open_session("headed", headless=False))
+
+    kill.assert_called_once_with(1234, force=True)
+    assert browser_session.read_state(browser_session.session_dir("headed")) is None
+
+
+def test_session_display_and_window_share_one_desktop_panel(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setattr(sys, "platform", "linux")
+    _stub_session_launch(monkeypatch, tmp_path)
+    areas: list[object] = []
+
+    async def fake_start(_width: int, _height: int, **kwargs: object) -> _FakeDisplay:
+        areas.append(kwargs["work_area"])
+        return _FakeDisplay()
+
+    monkeypatch.setattr(display.VirtualDisplay, "start", fake_start)
+    names = [f"panel{index}" for index in range(12)]
+    for name in names:
+        asyncio.run(browser_session.open_session(name, virtual_display=True))
+
+    expected = [
+        SessionConfig(
+            virtual_display=True, user_data_dir=browser_session.session_dir(name) / "user-data"
+        ).virtual_work_area()
+        for name in names
+    ]
+    assert areas == expected
+    assert len(set(areas)) > 1
 
 
 def test_close_deletes_the_profile_unless_the_session_keeps_it(
@@ -1331,7 +1397,7 @@ def test_open_places_the_window_on_a_helper_display_and_detaches_it(
         origin = (1440, 0)
 
     async def fake_start(_width: int, _height: int, **kwargs: object) -> _HelperDisplay:
-        started.append(kwargs)
+        started.append(kwargs["detached"])
         return _HelperDisplay()
 
     monkeypatch.setattr(display.VirtualDisplay, "start", fake_start)
@@ -1339,7 +1405,7 @@ def test_open_places_the_window_on_a_helper_display_and_detaches_it(
 
     asyncio.run(browser_session.open_session("vd", virtual_display=True))
 
-    assert started == [{"detached": True}]
+    assert started == [True]
     assert launches[0]["window_origin"] == (1440, 0)
 
 
@@ -1430,22 +1496,21 @@ def test_reopen_without_stealth_settings_reuses_the_running_ones(
     assert reused["profile"] == "desktop-edge"
 
 
-def test_virtual_display_session_records_mesa_chosen_for_auto(
+def test_virtual_display_session_records_webgl_off_chosen_for_auto(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     monkeypatch.setattr(sys, "platform", "linux")
-    monkeypatch.setattr("webskrap.browser.gpu.lavapipe_available", lambda: True)
     monkeypatch.setattr("webskrap.browser.gpu.hardware_gpu_available", lambda: False)
     launches = _stub_session_launch(monkeypatch, tmp_path)
     _stub_virtual_display(monkeypatch)
 
     opened = asyncio.run(browser_session.open_session("stealth", virtual_display=True))
     reused = asyncio.run(
-        browser_session.open_session("stealth", virtual_display=True, gpu=GpuBackend.MESA)
+        browser_session.open_session("stealth", virtual_display=True, gpu=GpuBackend.OFF)
     )
 
-    assert launches[0]["gpu"] is GpuBackend.MESA
-    assert opened["gpu"] == "mesa"
+    assert launches[0]["gpu"] is GpuBackend.OFF
+    assert opened["gpu"] == "off"
     assert reused["reused"] is True
     assert len(launches) == 1
 

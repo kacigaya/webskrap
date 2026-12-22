@@ -188,9 +188,9 @@ async def browser_open(
             instead of headless (Linux Xvfb, macOS, Windows with the Virtual
             Display Driver). No HeadlessChrome token
             and full client hints. The display lives as long as the session.
-        gpu: WebGL renderer. "auto" is Chromium's choice (SwiftShader
-            without a GPU), and "mesa" under virtual_display without a GPU
-            when lavapipe is installed; "mesa" uses Mesa's lavapipe (Linux).
+        gpu: WebGL renderer. "auto" is Chromium's choice, and "off" under
+            virtual_display on Linux without a GPU; "off" disables WebGL;
+            "mesa" uses Mesa's lavapipe (Linux), for pages that need WebGL.
             The result reports the backend the browser launched with.
         profile_mode: native (default; the browser's own identity) or locale
             (the profile's timezone and languages, set at launch; Linux).

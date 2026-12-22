@@ -26,7 +26,7 @@ import pytest
 
 from webskrap import SessionConfig, Viewport, WebSkrapClient, display
 from webskrap.browser import actions, browser_session
-from webskrap.browser.gpu import hardware_gpu_available, lavapipe_available
+from webskrap.browser.gpu import hardware_gpu_available
 
 pytestmark = pytest.mark.browser
 
@@ -182,7 +182,7 @@ def _report(name: str, seen: dict[str, Any]) -> None:
 def _webgl_expected() -> bool:
     if not sys.platform.startswith("linux"):
         return True
-    return lavapipe_available() or hardware_gpu_available()
+    return hardware_gpu_available()
 
 
 def _assert_headed_and_rendering(seen: dict[str, Any], width: int, height: int) -> None:
@@ -199,8 +199,8 @@ def _assert_headed_and_rendering(seen: dict[str, Any], width: int, height: int) 
     if _webgl_expected():
         assert seen["webglRenderer"], "WebGL is unavailable on the virtual display"
         assert seen["glPixel"] == [0, 255, 0, 255]
-    if sys.platform.startswith("linux") and lavapipe_available():
-        assert "SwiftShader" not in seen["webglRenderer"]
+    else:
+        assert seen["webglRenderer"] is None
     if seen["webgpu"] and "pixel" in seen["webgpu"]:
         assert seen["webgpu"]["pixel"] == [0, 0, 255, 255]
     if sys.platform in ("darwin", "win32"):

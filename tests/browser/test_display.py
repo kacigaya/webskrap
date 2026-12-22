@@ -132,7 +132,7 @@ async def test_cancelled_start_stops_the_display_and_keeps_the_cancellation(
     release = threading.Event()
     stopped: list[bool] = []
 
-    def start_blocking(_width: int, _height: int, _detached: bool) -> display.VirtualDisplay:
+    def start_blocking(*_args: object) -> display.VirtualDisplay:
         started.set()
         release.wait()
 
@@ -166,7 +166,7 @@ async def test_repeated_cancel_during_cleanup_still_stops_the_display(
     release = threading.Event()
     stopped: list[bool] = []
 
-    def start_blocking(_width: int, _height: int, _detached: bool) -> display.VirtualDisplay:
+    def start_blocking(*_args: object) -> display.VirtualDisplay:
         started.set()
         release.wait()
 
@@ -203,7 +203,7 @@ async def test_cancel_during_stop_still_finishes_the_stop(
     stop_gate = asyncio.Event()
     finished: list[bool] = []
 
-    def start_blocking(_width: int, _height: int, _detached: bool) -> display.VirtualDisplay:
+    def start_blocking(*_args: object) -> display.VirtualDisplay:
         release.wait()
 
         class _Display(display.VirtualDisplay):
@@ -246,7 +246,7 @@ def test_asyncio_run_shutdown_still_stops_a_display_that_starts_late(
         async def stop(self) -> None:
             stopped.append(True)
 
-    def start_blocking(_width: int, _height: int, _detached: bool) -> display.VirtualDisplay:
+    def start_blocking(*_args: object) -> display.VirtualDisplay:
         started.set()
         release.wait(5)
         return _Display()

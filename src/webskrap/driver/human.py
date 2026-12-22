@@ -32,6 +32,9 @@ class Box(TypedDict):
 
 #: Viewport margin, in CSS pixels, an element must clear to count as in view.
 VIEW_MARGIN = 40
+#: ``deltaY`` of one mouse wheel notch in Chrome on Linux. Chromium gives every
+#: CDP wheel event a ``wheelDelta`` of one notch, so another size contradicts it.
+WHEEL_NOTCH = 120
 #: Wheel batches before giving up and jumping with scrollIntoView.
 MAX_WHEEL_BATCHES = 12
 
@@ -49,15 +52,21 @@ def click_point(
     box: Box,
     position: Mapping[str, float] | None,
 ) -> tuple[float, float]:
-    """Return where to click in ``box``: ``position`` if given, else near its center."""
+    """Return where to click in ``box``: ``position`` if given, else near its center.
+
+    A mouse reports whole pixels, so the point near the center is one, unless
+    the box is too small to hold it.
+    """
     if position is not None:
         return box["x"] + position["x"], box["y"] + position["y"]
 
     jitter_x = min(box["width"] * 0.2, 12)
     jitter_y = min(box["height"] * 0.2, 10)
+    x = box["x"] + box["width"] / 2 + uniform(-jitter_x, jitter_x)
+    y = box["y"] + box["height"] / 2 + uniform(-jitter_y, jitter_y)
     return (
-        box["x"] + box["width"] / 2 + uniform(-jitter_x, jitter_x),
-        box["y"] + box["height"] / 2 + uniform(-jitter_y, jitter_y),
+        round(x) if box["x"] < round(x) < box["x"] + box["width"] else x,
+        round(y) if box["y"] < round(y) < box["y"] + box["height"] else y,
     )
 
 

@@ -64,6 +64,7 @@ class GpuBackend(StrEnum):
     """Which GL implementation WebGL renders with; see :attr:`SessionConfig.gpu`."""
 
     AUTO = "auto"
+    OFF = "off"
     MESA = "mesa"
 
 
@@ -105,6 +106,9 @@ _DESKTOP_PANELS: tuple[dict[str, int], ...] = (
     {"workAreaBottom": 44},
     {"workAreaBottom": 48},
 )
+#: No WebGL on any canvas or worker. ``--disable-gpu`` alone still lets Chromium
+#: render WebGL in software where a flag or the platform allows it.
+_WEBGL_OFF = ("--disable-gpu", "--disable-software-rasterizer")
 #: Window geometry seed for runs without a persistent profile.
 _PROCESS_GEOMETRY_SEED = secrets.token_bytes(32)
 
@@ -163,19 +167,25 @@ class SessionConfig(BaseModel):
     # string ("SwiftShader Device") real Chrome stopped reporting when
     # Chrome 139 removed the automatic fallback, so it now reads as
     # automation. Headed Chrome (including virtual_display) instead has no
-    # WebGL, as a real GPU-less desktop does. "mesa" renders through Mesa's
-    # software Vulkan driver (lavapipe), reporting "llvmpipe": uncommon,
-    # since stock Chrome blocklists software drivers, but not specific to
-    # automation. It needs Linux with the lavapipe Vulkan ICD (Debian/Ubuntu:
-    # mesa-vulkan-drivers). Under virtual_display, "auto" launches as "mesa"
-    # when lavapipe is installed and no Intel, AMD or NVIDIA GPU is found.
+    # WebGL, as a real GPU-less desktop does, but the error a page gets then
+    # names the host's software renderer and virtual graphics card. "off"
+    # passes --disable-gpu and --disable-software-rasterizer. Pages then see
+    # what Chrome's own "Use graphics acceleration" setting gives when turned
+    # off: no WebGL on canvases, OffscreenCanvas or workers, and an error that
+    # names nothing. Under
+    # virtual_display, "auto" launches as "off" on Linux when no GPU is found.
+    # "mesa" renders through Mesa's software Vulkan driver (lavapipe) for
+    # pages that need WebGL, reporting "llvmpipe": uncommon, since stock
+    # Chrome blocklists software drivers, but not specific to automation. It
+    # needs Linux with the lavapipe Vulkan ICD (Debian/Ubuntu:
+    # mesa-vulkan-drivers).
     gpu: GpuBackend = GpuBackend.AUTO
     # Native Chromium rendering reduction. When enabled, canvas readback and
     # WebGL are disabled through browser flags. This avoids high-entropy
     # rendering fingerprints without JavaScript monkeypatching, but can break
     # pages that require canvas exports or WebGL, and a browser with neither
-    # is itself rare: fingerprinting audits report it as blocking. To hide
-    # SwiftShader without losing WebGL, use gpu="mesa" instead.
+    # is itself rare: fingerprinting audits report it as blocking. It wins over
+    # gpu: --disable-webgl would leave OffscreenCanvas and workers their WebGL.
     reduce_fingerprint_surface: bool = False
     # media devices. Permission prompts still follow the normal browser flow.
     fake_media_devices: bool = False
@@ -327,7 +337,7 @@ class SessionConfig(BaseModel):
         if not self.chromium_sandbox:
             args += self._unset("--no-sandbox")
         if self.reduce_fingerprint_surface:
-            args += self._unset("--disable-webgl", "--disable-reading-from-canvas")
+            args += self._unset(*_WEBGL_OFF, "--disable-reading-from-canvas")
         if self.fake_media_devices:
             args += self._unset("--use-fake-device-for-media-stream")
         scale_flag = "--force-device-scale-factor"
@@ -336,8 +346,13 @@ class SessionConfig(BaseModel):
         # A caller choosing their own GL implementation keeps it.
         # --ignore-gpu-blocklist: Chromium blocklists software Vulkan
         # drivers and would otherwise leave WebGL unavailable.
-        if self.gpu is GpuBackend.MESA and not self._caller_has("--use-gl", "--use-angle"):
-            args += ["--use-gl=angle", "--use-angle=vulkan", "--ignore-gpu-blocklist"]
+        if not self.reduce_fingerprint_surface and not self._caller_has("--use-gl", "--use-angle"):
+            if self.gpu is GpuBackend.MESA:
+                args += ["--use-gl=angle", "--use-angle=vulkan", "--ignore-gpu-blocklist"]
+            elif self.gpu is GpuBackend.OFF and not self._caller_has(
+                "--ignore-gpu-blocklist", "--enable-unsafe-swiftshader"
+            ):
+                args += self._unset(*_WEBGL_OFF)
         # Chromium requires the policy value and an explicit force flag for the
         # process-level WebRTC IP handling override to apply in Chrome.
         if (policy := self.effective_webrtc_ip_handling_policy()) is not None:
@@ -463,6 +478,24 @@ class SessionConfig(BaseModel):
         scale = self.device_scale_factor or 1
         return Viewport(width=round(screen.width * scale), height=round(screen.height * scale))
 
+    def virtual_work_area(self) -> tuple[int, int, int, int]:
+        """Return the virtual screen's work area as x, y, width and height.
+
+        In physical pixels, like :meth:`virtual_screen`. The desktop panel
+        around it is the one :meth:`browser_args` fits the window beside. A
+        caller placing the window itself gets the whole screen, without a panel.
+        """
+        screen = self.headless_screen or Viewport(width=1920, height=1080)
+        insets: dict[str, int] = {}
+        placed_by_caller = self._caller_has("--window-size", "--window-position")
+        if self.headless_screen is not None and not placed_by_caller:
+            insets, _ = self._window_geometry(screen.width, screen.height)
+        scale = self.device_scale_factor or 1
+        left, top = insets.get("workAreaLeft", 0), insets.get("workAreaTop", 0)
+        width = screen.width - left
+        height = screen.height - top - insets.get("workAreaBottom", 0)
+        return round(left * scale), round(top * scale), round(width * scale), round(height * scale)
+
     def _screen_args(self) -> list[str]:
         # Configure a virtual screen for headless chromium so the browser
         # reports real display metrics instead of headless defaults. Skips any
@@ -490,16 +523,18 @@ class SessionConfig(BaseModel):
         A fixed geometry would be one more value shared by every WebSkrap
         run. A desktop keeps one panel layout, and a profile keeps its
         window, so both come from a seed: the persistent profile directory,
-        or else one value for the whole process. A virtual display has no
-        window manager, so no panel. The window is maximized in its work
-        area or floats inside it.
+        or else one value for the whole process. A Linux virtual display is
+        started with the same panel (:meth:`virtual_work_area`); on macOS and
+        Windows the system owns the work area, so no panel is assumed. The
+        window is maximized in its work area or floats inside it.
         """
         seed = (
             hashlib.sha256(str(self.user_data_dir).encode()).digest()
             if self.user_data_dir is not None
             else _PROCESS_GEOMETRY_SEED
         )
-        panel = {} if self.virtual_display else _DESKTOP_PANELS[seed[0] % len(_DESKTOP_PANELS)]
+        system_panel = self.virtual_display and not sys.platform.startswith("linux")
+        panel = {} if system_panel else _DESKTOP_PANELS[seed[0] % len(_DESKTOP_PANELS)]
         left = min(panel.get("workAreaLeft", 0), width - 1)
         top = min(panel.get("workAreaTop", 0), height - 1)
         bottom = min(panel.get("workAreaBottom", 0), height - 1 - top)

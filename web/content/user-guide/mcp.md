@@ -270,8 +270,9 @@ session's traffic. Open a proxied session with
 - `virtual_display`: headed Chromium on a virtual display that lives as long as
   the session (Xvfb on Linux, CoreGraphics on macOS, or a configured Virtual
   Display Driver monitor on Windows; the last two share the logged-in desktop).
-- `gpu`: `mesa` renders WebGL through Mesa's lavapipe. `auto` picks it under
-  `virtual_display` on a host without a GPU when lavapipe is installed.
+- `gpu`: `mesa` renders WebGL through Mesa's lavapipe, for pages that need it.
+  `off` turns WebGL off. `auto` picks `off` under `virtual_display` on a Linux
+  host without a GPU.
 - `profile_mode` `locale` with a `profile`: timezone and languages set at
   launch (Linux).
 

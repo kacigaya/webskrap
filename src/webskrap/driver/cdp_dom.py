@@ -26,12 +26,20 @@ import zlib
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager, suppress
 from dataclasses import dataclass
+from itertools import pairwise
 from typing import Any
 from uuid import uuid4
 
 from webskrap.driver.cdp import CDPError, CDPPage
-from webskrap.driver.human import MAX_WHEEL_BATCHES, VIEW_MARGIN, bezier_path, click_point, uniform
-from webskrap.driver.keyboard import key_events
+from webskrap.driver.human import (
+    MAX_WHEEL_BATCHES,
+    VIEW_MARGIN,
+    WHEEL_NOTCH,
+    bezier_path,
+    click_point,
+    uniform,
+)
+from webskrap.driver.keyboard import key_events, needs_shift
 from webskrap.driver.polling import _POLL_S
 from webskrap.errors import ErrorCode, WebSkrapError
 
@@ -529,19 +537,34 @@ async def travel(page: CDPPage, x: float, y: float) -> None:
     A cursor that jumps between actions is a robot tell, so each path starts
     at ``page.pointer``. A page with no known position starts at a random
     point near the target, as a hand already near the control would.
+
+    A mouse reports whole pixels every few milliseconds, however long the page
+    takes to handle one, so the moves do not wait for each other's reply. The
+    exact target is always the last point.
     """
     start = page.pointer
     if start is None:
-        start = (max(0.0, x + uniform(-160, 160)), max(0.0, y + uniform(-90, 90)))
+        start = (
+            round(max(0.0, x + uniform(-160, 160))),
+            round(max(0.0, y + uniform(-90, 90))),
+        )
         await _move(page, *start)
     distance = ((x - start[0]) ** 2 + (y - start[1]) ** 2) ** 0.5
     if distance < 1:
         await _move(page, x, y)
         return
-    steps = max(12, min(48, int(distance / 6)))
-    for px, py in bezier_path(start, (x, y), steps):
-        await _move(page, px, py)
-        await asyncio.sleep(uniform(2, 9) / 1000)
+    steps = max(24, min(96, int(distance / 3)))
+    path = [(round(px), round(py)) for px, py in bezier_path(start, (x, y), steps)[:-1]]
+    replies: list[asyncio.Task[None]] = []
+    try:
+        for previous, point in pairwise([start, *path, (x, y)]):
+            if point != previous:
+                replies.append(asyncio.create_task(_move(page, *point)))
+            await asyncio.sleep(uniform(4, 8) / 1000)
+        await asyncio.gather(*replies)
+    finally:
+        for reply in replies:
+            reply.cancel()
 
 
 async def _scroll_into_view(element: _Element) -> None:
@@ -571,15 +594,13 @@ async def _scroll_into_view(element: _Element) -> None:
             break
         previous_top = top
         remaining = top - height * uniform(0.25, 0.45)
-        while abs(remaining) > 20:
-            notch = min(abs(remaining), uniform(80, 120))
-            step = notch if remaining > 0 else -notch
+        step = WHEEL_NOTCH if remaining > 0 else -WHEEL_NOTCH
+        for _notch in range(round(abs(remaining) / WHEEL_NOTCH)):
             await page.send(
                 "Input.dispatchMouseEvent",
                 {"type": "mouseWheel", "x": wheel_x, "y": wheel_y, "deltaX": 0, "deltaY": step},
             )
             page.pointer = (wheel_x, wheel_y)
-            remaining -= step
             await asyncio.sleep(uniform(16, 45) / 1000)
         await asyncio.sleep(uniform(60, 160) / 1000)
     await element.call(_SCROLL_FUNCTION)
@@ -607,13 +628,20 @@ async def _human_pointer(element: _Element, *, click_count: int = 0) -> None:
     page = element.input_page
     await _scroll_into_view(element)
     box = await _box(element, recover=True)
-    frame_x, frame_y = click_point(
-        {"x": box["x"], "y": box["y"], "width": box["width"], "height": box["height"]}, None
+    offset_x, offset_y = element.offset
+    x, y = click_point(
+        {
+            "x": box["x"] + offset_x,
+            "y": box["y"] + offset_y,
+            "width": box["width"],
+            "height": box["height"],
+        },
+        None,
     )
+    frame_x, frame_y = x - offset_x, y - offset_y
     if not await element.call(_HIT_TEST_FUNCTION, frame_x, frame_y):
         msg = f"another element covers the click point of: {element.description}"
         raise WebSkrapError(msg, code=ErrorCode.USAGE)
-    x, y = frame_x + element.offset[0], frame_y + element.offset[1]
     await asyncio.sleep(uniform(80, 220) / 1000)
     await travel(page, x, y)
     await asyncio.sleep(uniform(0.2, 0.5) if click_count else uniform(0.04, 0.14))
@@ -647,19 +675,32 @@ async def _type(page: CDPPage, text: str) -> None:
     """Port of :func:`webskrap.human.type_text`'s keystrokes, one key at a time.
 
     Each key is held 30 to 90 ms, keys are 40 to 160 ms apart, and about one
-    in twelve is followed by a 250 to 600 ms pause. Characters a US keyboard
-    cannot type are inserted as text, as Playwright's ``keyboard.type`` does.
+    in twelve is followed by a 250 to 600 ms pause. Shift goes down before a
+    run of characters that need it and up after the last one. Characters a US
+    keyboard cannot type are inserted as text, as Playwright's
+    ``keyboard.type`` does.
     """
-    for character in text:
+    shift_held = False
+    for character, following in zip(text, [*text[1:], ""], strict=False):
         name = "Enter" if character == "\n" else character
         try:
             events = key_events(name)
         except WebSkrapError:
             events = []
-        if events and len(events) == 2:
+        shifted = needs_shift(character)
+        if shifted and not shift_held:
             await page.send("Input.dispatchKeyEvent", events[0])
             await asyncio.sleep(uniform(30, 90) / 1000)
-            await page.send("Input.dispatchKeyEvent", events[1])
+            shift_held = True
+        if events:
+            down, up = events[1:3] if shifted else events
+            await page.send("Input.dispatchKeyEvent", down)
+            await asyncio.sleep(uniform(30, 90) / 1000)
+            await page.send("Input.dispatchKeyEvent", up)
+            if shifted and not needs_shift(following):
+                await asyncio.sleep(uniform(15, 60) / 1000)
+                await page.send("Input.dispatchKeyEvent", events[3])
+                shift_held = False
         else:
             await page.send("Input.insertText", {"text": character})
         pause = uniform(250, 600) if uniform(0, 1) < 1 / 12 else uniform(40, 160)

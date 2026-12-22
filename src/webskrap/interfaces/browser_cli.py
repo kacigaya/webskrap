@@ -79,8 +79,8 @@ GpuOption = Annotated[
     typer.Option(
         "--gpu",
         help=(
-            "WebGL renderer: auto (Chromium's choice, SwiftShader without a GPU; "
-            "mesa under --virtual-display without a GPU when lavapipe is installed) or "
+            "WebGL renderer: auto (Chromium's choice; off under --virtual-display "
+            "on Linux without a GPU), off (no WebGL) or "
             "mesa (Mesa lavapipe; Linux, mesa-vulkan-drivers)."
         ),
     ),

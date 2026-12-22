@@ -104,8 +104,10 @@ async def test_slide_presses_drags_and_releases_on_the_slot(monkeypatch) -> None
     monkeypatch.setattr(datadome.cdp_dom, "travel", travel)
     page = MagicMock(spec=CDPPage)
     page.send = AsyncMock(return_value={})
-    await datadome._slide(page, HANDLE, SLOT)
-    assert travel.await_args_list[-1].args == (page, 65.0, 320.0)
+    await datadome._slide(page, {**HANDLE, "x": 60.3, "y": 299.8}, SLOT)
+    points = [value for call in travel.await_args_list for value in call.args[1:]]
+    assert all(isinstance(value, int) for value in points)
+    assert travel.await_args_list[-1].args == (page, 65, 320)
     events = [call.args[1] for call in page.send.await_args_list]
     assert [event["type"] for event in events] == [
         "mousePressed",

@@ -4,6 +4,7 @@ import contextlib
 import os
 import shutil
 import signal
+import socket
 import subprocess
 import sys
 import tempfile
@@ -11,19 +12,81 @@ import threading
 import time
 from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 
 import pytest
 
 from webskrap import display
 from webskrap.display import _xvfb, _xvfb_server
-from webskrap.display._xvfb_server import DIRECTORY_PREFIX, LOCK_FILE
+from webskrap.display._xvfb_server import DIRECTORY_PREFIX, LOCK_FILE, write_cookie_file
 from webskrap.errors import ErrorCode, WebSkrapError
 
 needs_xvfb = pytest.mark.skipif(
     not sys.platform.startswith("linux") or shutil.which("Xvfb") is None,
     reason="needs Linux with Xvfb",
 )
+
 linux_only = pytest.mark.skipif(not sys.platform.startswith("linux"), reason="needs Linux")
+
+
+@needs_xvfb
+@pytest.mark.skipif(shutil.which("xprop") is None, reason="needs xprop to read the root window")
+@pytest.mark.parametrize("detached", [False, True])
+async def test_work_area_outlives_the_connection_that_set_it(detached: bool) -> None:
+    virtual = await display.VirtualDisplay.start(
+        640, 480, detached=detached, work_area=(0, 32, 640, 448)
+    )
+    try:
+        for _ in range(2):
+            seen = subprocess.run(  # noqa: S603
+                [shutil.which("xprop") or "xprop", "-root", "_NET_WORKAREA"],
+                env={**os.environ, **virtual.env},
+                capture_output=True,
+                text=True,
+                check=True,
+            )
+            assert seen.stdout.strip() == "_NET_WORKAREA(CARDINAL) = 0, 32, 640, 448"
+    finally:
+        await virtual.stop()
+
+
+@needs_xvfb
+def test_refused_work_area_stops_the_display(monkeypatch: pytest.MonkeyPatch) -> None:
+    started: list[subprocess.Popen[bytes]] = []
+    spawn = _xvfb_server._spawn
+
+    def recorded(*args: Any) -> subprocess.Popen[bytes]:
+        started.append(spawn(*args))
+        return started[-1]
+
+    monkeypatch.setattr(_xvfb_server, "_spawn", recorded)
+    monkeypatch.setattr(_xvfb_server, "write_cookie_file", _write_another_cookie)
+
+    with pytest.raises(_xvfb_server.LaunchError, match="work area: connection refused"):
+        _xvfb_server.launch(shutil.which("Xvfb") or "Xvfb", 640, 480, work_area=(0, 32, 640, 448))
+
+    assert started[0].poll() is not None
+
+
+@linux_only
+def test_work_area_cookie_is_kept_from_another_process() -> None:
+    number = 900_000 + os.getpid() % 90_000
+    received: list[bytes] = []
+    with socket.socket(socket.AF_UNIX) as listener:
+        listener.bind(f"\0/tmp/.X11-unix/X{number}")
+        listener.listen()
+        with pytest.raises(_xvfb_server.LaunchError, match="another process"):
+            _xvfb_server._set_work_area(os.getpid() + 1, number, bytes(16), (0, 0, 1, 1))
+        connection, _ = listener.accept()
+        with connection:
+            received.append(connection.recv(64))
+
+    assert received == [b""]
+
+
+def _write_another_cookie(path: Path, _cookie: bytes) -> None:
+    write_cookie_file(path, bytes(16))
+
 
 _OWNER = """
 import asyncio, os, signal, sys

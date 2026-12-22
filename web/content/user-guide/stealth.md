@@ -282,11 +282,12 @@ normal remote address or normalize other surfaces such as fonts, canvas,
 battery, device memory, or TLS and session metadata.
 
 `reduce_fingerprint_surface=True` disables WebGL and canvas readback with
-Chromium's native flags (`--disable-webgl` and `--disable-reading-from-canvas`).
+Chromium's native flags (`--disable-gpu`, `--disable-software-rasterizer` and
+`--disable-reading-from-canvas`).
 This lowers rendering entropy on fingerprint-statistics pages, but pages that
 need WebGL or canvas export can break. A browser with neither is also rare, and
-fingerprinting audits report it as blocking. To hide the SwiftShader renderer
-and keep WebGL, use `gpu="mesa"` (see [WebGL renderer](#webgl-renderer)).
+fingerprinting audits report it as blocking. To turn off WebGL alone, use
+`gpu="off"` (see [WebGL renderer](#webgl-renderer)).
 
 ## Headless mode
 
@@ -323,8 +324,10 @@ virtual screen at launch with `--screen-info`, `--window-size` and
 inside it. A fixed geometry would be one more value shared by every WebSkrap
 user, so the panel and window come from the persistent profile directory: the
 same profile keeps the same desktop. Runs without a persistent profile share
-one geometry for the life of the process. On a virtual display the X server is
-the screen, with no panel. The default screen is 1920x1080. Set
+one geometry for the life of the process. A Linux virtual display reserves the
+same panel through `_NET_WORKAREA`, so `screen.availHeight` or
+`screen.availWidth` is smaller than the screen, as on a desktop. macOS and
+Windows report their own work area. The default screen is 1920x1080. Set
 `headless_screen` to a `Viewport` to change it, or to `None` to turn it off:
 
 ```python
@@ -429,7 +432,8 @@ That string is uncommon, because stock Chrome blocklists software drivers, but
 it is not specific to automation. It needs the lavapipe driver
 (Debian/Ubuntu: `apt install mesa-vulkan-drivers`). Without it, the session
 fails with a `browser_launch` error. `webskrap doctor` reports whether it is
-installed. Keep the default `gpu="auto"` on a machine with a real GPU.
+installed. Use it for pages that need WebGL, and keep the default `gpu="auto"`
+on a machine with a real GPU.
 
 ```python
 config = SessionConfig(
@@ -439,17 +443,23 @@ config = SessionConfig(
 )
 ```
 
-Under `virtual_display`, headed Chrome with no usable GPU has no WebGL at all.
-A browser without WebGL is rare, and bot tests flag the missing WebGL vendor
-and renderer. So under `virtual_display`, `gpu="auto"` launches with
-`gpu="mesa"` when lavapipe is installed and no Intel, AMD or NVIDIA GPU is found
-(a DRM render node with one of those PCI vendors, or `/dev/nvidia0`). Without
-lavapipe, WebGL stays off. Other GPUs, such as an ARM SoC GPU, are not detected
-and also get Mesa. Pass `launch_args=["--use-angle=gl"]` to keep Chromium's
-Linux default. `browser_open` and `webskrap browser open` report the backend
-the browser launched with. WebGPU is left alone: its adapter stays `null`,
-which is what Chrome reports on machines without a supported GPU. Your own
-`--use-gl` and `--use-angle` flags take precedence.
+`gpu="off"` launches with `--disable-gpu` and `--disable-software-rasterizer`.
+Pages see a Chrome whose user turned off graphics acceleration in the settings.
+WebGL is then missing on
+canvases, `OffscreenCanvas` and workers alike. Chromium's `--disable-webgl` and
+`--disable-3d-apis` cover `<canvas>` only.
+
+Under `virtual_display`, headed Chrome with no usable GPU has no WebGL, but the
+error a page gets still names the host's software renderer and graphics card. So
+on Linux, `gpu="auto"` launches as `gpu="off"` there when no GPU is found.
+Detection reads the kernel driver of each DRM render node this user can open,
+and `/dev/nvidia0`; the virtual cards of virtual machines do not count. A browser without WebGL is
+uncommon, and some bot tests flag it. Pages that need WebGL, such as maps, break:
+pass `gpu="mesa"` for them. `browser_open` and `webskrap browser open` report the
+backend the browser launched with. WebGPU's adapter stays `null`, which is what
+Chrome reports on machines without a supported GPU. Your own `--use-gl`,
+`--use-angle`, `--ignore-gpu-blocklist` and `--enable-unsafe-swiftshader` flags
+keep WebGL on.
 
 ## Practical guidance
 

@@ -125,18 +125,19 @@ def fingerprint_warnings(fingerprint: object) -> list[str]:
     renderer = fingerprint.get("webgl_renderer")
     if renderer is None:
         warnings.append(
-            "WebGL is unavailable, which few desktop browsers report. Use gpu='mesa' "
-            "(Linux with mesa-vulkan-drivers) or a host with a GPU."
+            "WebGL is unavailable, as in a browser with graphics acceleration turned "
+            "off. Use gpu='mesa' (Linux with mesa-vulkan-drivers) for a page that "
+            "needs WebGL, or a host with a GPU."
         )
     elif "SwiftShader" in str(renderer):
         warnings.append(
             "WebGL renders with SwiftShader, which current Chrome no longer reports "
-            "without a GPU. Use gpu='mesa' or a host with a GPU."
+            "without a GPU. Use gpu='off' or a host with a GPU."
         )
     elif "llvmpipe" in str(renderer):
         warnings.append(
-            "WebGL renders with Mesa llvmpipe, an uncommon software renderer. Only a "
-            "host with a GPU reports a common one."
+            "WebGL renders with Mesa llvmpipe, an uncommon software renderer. Use "
+            "gpu='off' unless the page needs WebGL, or a host with a GPU."
         )
     if fingerprint.get("media_devices") == 0:
         warnings.append(

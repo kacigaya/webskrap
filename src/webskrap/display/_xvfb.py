@@ -47,9 +47,15 @@ _MAX_REPORT_BYTES = 4096
 
 
 def start(
-    width: int, height: int, *, detached: bool = False
+    width: int,
+    height: int,
+    *,
+    detached: bool = False,
+    work_area: tuple[int, int, int, int] | None = None,
 ) -> tuple[subprocess.Popen[bytes], str, Path]:
     """Start a private Xvfb with one ``width`` x ``height`` 24-bit screen.
+
+    ``work_area`` is the x, y, width and height a desktop panel leaves free.
 
     Returns the process that holds the display (the helper, or Xvfb itself when
     ``detached``), its ``DISPLAY`` value and its owner-only cookie directory.
@@ -65,7 +71,9 @@ def start(
     _xvfb_server.sweep()
     if detached:
         try:
-            process, number, directory = _xvfb_server.launch(executable, width, height)
+            process, number, directory = _xvfb_server.launch(
+                executable, width, height, work_area=work_area
+            )
         except _xvfb_server.LaunchError as exc:
             raise WebSkrapError(str(exc), code=ErrorCode.BROWSER_LAUNCH) from exc
         return process, f":{number}", directory
@@ -79,6 +87,7 @@ def start(
             str(int(width)),
             str(int(height)),
             str(os.getpid()),
+            *(str(int(value)) for value in work_area or ()),
         ],
         stdin=subprocess.PIPE,
         stdout=subprocess.PIPE,

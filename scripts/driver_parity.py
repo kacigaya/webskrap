@@ -174,7 +174,7 @@ async def _core(url: str, mode: str) -> AsyncIterator[Page]:
     env = config.browser_env(profile)
     display = None
     if config.uses_virtual_display():
-        display = await VirtualDisplay.start(1920, 1080)
+        display = await VirtualDisplay.start(1920, 1080, work_area=config.virtual_work_area())
         env = {**(env or os.environ), **display.env}
     browser = await launch(
         find_executable(config.channel),

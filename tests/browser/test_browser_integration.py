@@ -438,6 +438,8 @@ async def test_virtual_display_presents_a_headed_browser(
                 hints: await navigator.userAgentData.getHighEntropyValues(
                     ['architecture', 'bitness', 'uaFullVersion']),
                 screen: [screen.width, screen.height],
+                area: [screen.availLeft, screen.availTop, screen.availWidth, screen.availHeight],
+                window: [screenX, screenY, outerWidth, outerHeight],
             })"""
         )
 
@@ -447,6 +449,107 @@ async def test_virtual_display_presents_a_headed_browser(
     assert seen["hints"]["bitness"]
     assert seen["hints"]["uaFullVersion"]
     assert seen["screen"] == [1920, 1080]
+    left, top, width, height = seen["area"]
+    assert (left, top, width, height) == config.virtual_work_area()
+    assert (width, height) != (1920, 1080)
+    x, y, outer_width, outer_height = seen["window"]
+    assert left <= x and x + outer_width <= left + width
+    assert top <= y and y + outer_height <= top + height
+
+
+@pytest.mark.parametrize(
+    ("options", "error"),
+    [
+        ({"gpu": "off"}, "GL_RENDERER = Disabled"),
+        (
+            {
+                "reduce_fingerprint_surface": True,
+                "launch_args": ["--enable-unsafe-swiftshader"],
+            },
+            "BindToCurrentSequence failed",
+        ),
+    ],
+    ids=["gpu off", "reduced surface over SwiftShader"],
+)
+async def test_webgl_off_covers_every_canvas_and_names_no_renderer(
+    test_server: str, sandbox_supported: bool, options: dict[str, Any], error: str
+) -> None:
+    config = SessionConfig(chromium_sandbox=sandbox_supported, channel="chromium", **options)
+    async with WebSkrapClient(default_config=config) as client:
+        session = await client.session("gpu-off", config=config)
+        page = await session.new_page()
+        await page.goto(f"{test_server}/links", wait_until="load", timeout_s=30)
+        seen = await page.evaluate(
+            """async () => {
+                const probe = (canvas) => {
+                    let message = null;
+                    canvas.addEventListener('webglcontextcreationerror',
+                        (event) => { message = event.statusMessage; });
+                    return [canvas.getContext('webgl') === null, message];
+                };
+                const source =
+                    "postMessage(new OffscreenCanvas(1, 1).getContext('webgl') === null)";
+                const worker = new Worker(URL.createObjectURL(new Blob([source])));
+                return {
+                    canvas: probe(document.createElement('canvas')),
+                    offscreen: probe(new OffscreenCanvas(1, 1)),
+                    worker: await new Promise((resolve) => {
+                        worker.onmessage = (event) => resolve(event.data);
+                    }),
+                };
+            }"""
+        )
+
+    assert seen["worker"] is True
+    assert seen["canvas"][0] is True
+    assert seen["offscreen"] == seen["canvas"]
+    assert error in seen["canvas"][1]
+    assert not re.search("llvmpipe|SwiftShader", seen["canvas"][1])
+
+
+@pytest.mark.skipif(
+    not sys.platform.startswith("linux") or shutil.which("Xvfb") is None,
+    reason="needs Linux with Xvfb",
+)
+async def test_human_input_matches_a_real_keyboard_and_mouse(
+    test_server: str, sandbox_supported: bool
+) -> None:
+    config = SessionConfig(
+        chromium_sandbox=sandbox_supported, channel="chromium", virtual_display=True
+    )
+    async with WebSkrapClient(default_config=config) as client:
+        session = await client.session("human-input", config=config)
+        page = await session.new_page()
+        await page.goto(f"{test_server}/links", wait_until="load", timeout_s=30)
+        await page.evaluate(
+            """() => {
+                document.body.innerHTML = '<input id="name" style="display:block">'
+                    + '<button id="far" style="display:block;margin-top:3000px">Go</button>';
+                window.seen = {keys: [], points: [], wheels: []};
+                for (const type of ['keydown', 'keyup'])
+                    addEventListener(type, (e) => seen.keys.push([type, e.key, e.shiftKey]));
+                addEventListener('pointermove', (e) => seen.points.push(e.clientX, e.clientY));
+                addEventListener('wheel', (e) => seen.wheels.push([e.deltaY, e.wheelDeltaY]));
+            }"""
+        )
+        await session.human_type(page, "#name", "aB@")
+        await session.human_click(page, "#far")
+        value = await page.evaluate("document.getElementById('name').value")
+        seen = await page.evaluate("window.seen")
+
+    assert value == "aB@"
+    assert seen["keys"] == [
+        ["keydown", "a", False],
+        ["keyup", "a", False],
+        ["keydown", "Shift", True],
+        ["keydown", "B", True],
+        ["keyup", "B", True],
+        ["keydown", "@", True],
+        ["keyup", "@", True],
+        ["keyup", "Shift", False],
+    ]
+    assert seen["points"] and all(value == int(value) for value in seen["points"])
+    assert seen["wheels"] and all(wheel in ([120, -120], [-120, 120]) for wheel in seen["wheels"])
 
 
 @pytest.mark.skipif(not lavapipe_available(), reason="needs Mesa's lavapipe Vulkan driver")

@@ -240,7 +240,9 @@ def test_key_events_follow_playwright_combos() -> None:
     assert "text" not in control_a[1]
     assert control_a[1]["code"] == "KeyA"
     assert [e["key"] for e in key_events("Shift++")][1] == "+"
-    assert key_events("+")[0]["text"] == "+"
+    assert _summary(key_events("+")) == _summary(key_events("Shift++"))
+    assert _summary(key_events("A")) == _summary(key_events("Shift+a"))
+    assert _summary(key_events("Control+A"))[1] == ("rawKeyDown", "A", 2)
     assert key_events("F5")[0]["windowsVirtualKeyCode"] == 116
     # Shift maps through the US layout, not just upper(): 1 to !, - to _.
     for combo, key, code in (

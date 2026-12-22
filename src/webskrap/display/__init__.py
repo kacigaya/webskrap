@@ -136,7 +136,14 @@ class VirtualDisplay:
         return {}
 
     @classmethod
-    async def start(cls, width: int, height: int, *, detached: bool = False) -> VirtualDisplay:
+    async def start(
+        cls,
+        width: int,
+        height: int,
+        *,
+        detached: bool = False,
+        work_area: tuple[int, int, int, int] | None = None,
+    ) -> VirtualDisplay:
         """Start a private ``width`` x ``height`` display on this host.
 
         Args:
@@ -145,6 +152,8 @@ class VirtualDisplay:
             detached: Keep the display after this process exits, for a
                 persistent browser session. A detached Linux Xvfb outlives it;
                 a temporary one does not.
+            work_area: The x, y, width and height a desktop panel leaves
+                free, in pixels. Linux only: macOS and Windows have their own.
 
         Raises:
             WebSkrapError: ``browser_launch`` if this host cannot provide a
@@ -152,7 +161,7 @@ class VirtualDisplay:
         """
         # A Future, not a Task: asyncio.run cancels all Tasks at shutdown.
         startup = asyncio.get_running_loop().run_in_executor(
-            None, functools.partial(cls._start, width, height, detached)
+            None, functools.partial(cls._start, width, height, detached, work_area)
         )
         try:
             return await asyncio.shield(startup)
@@ -161,9 +170,17 @@ class VirtualDisplay:
             raise
 
     @classmethod
-    def _start(cls, width: int, height: int, detached: bool = False) -> VirtualDisplay:
+    def _start(
+        cls,
+        width: int,
+        height: int,
+        detached: bool = False,
+        work_area: tuple[int, int, int, int] | None = None,
+    ) -> VirtualDisplay:
         if sys.platform.startswith("linux"):
-            process, display, directory = _xvfb.start(width, height, detached=detached)
+            process, display, directory = _xvfb.start(
+                width, height, detached=detached, work_area=work_area
+            )
             return cls(process, display, directory)
         reusable = sys.platform == "darwin" and not detached
         if reusable and (idle := _take_idle(width, height)) is not None:

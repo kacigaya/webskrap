@@ -135,8 +135,8 @@ def drag_path(start: tuple[float, float], end_x: float) -> list[tuple[float, flo
 
 async def _slide(page: CDPPage, handle: Box, slot: Box) -> None:
     """Grab ``handle`` and drag it onto ``slot`` with a hand-like rhythm."""
-    x, y = handle["x"] + 5, handle["y"] + handle["height"] / 2
-    await cdp_dom.travel(page, x - 20, y + uniform(-10, 10))
+    x, y = round(handle["x"] + 5), round(handle["y"] + handle["height"] / 2)
+    await cdp_dom.travel(page, x - 20, y + round(uniform(-10, 10)))
     await asyncio.sleep(uniform(0.2, 0.4))
     await cdp_dom.travel(page, x, y)
     await asyncio.sleep(uniform(0.1, 0.2))
