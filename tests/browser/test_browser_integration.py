@@ -27,7 +27,7 @@ from webskrap.scraping.fetch_runtime import FetchRuntime
 pytestmark = pytest.mark.browser
 
 
-@pytest.mark.parametrize("names", [(None, None), ("first", "second")])
+@pytest.mark.parametrize("names", [(None, None), ("first", "second"), ("first", None)])
 async def test_pooled_fetch_contexts_isolate_cookies_and_storage(
     test_server: str, sandbox_supported: bool, names: tuple[str | None, str | None]
 ) -> None:

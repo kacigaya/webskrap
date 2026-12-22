@@ -9,6 +9,12 @@ history, so they summarize each release rather than list every change.
 
 ## [Unreleased]
 
+### Changed
+
+- Named and unnamed headless MCP fetches with the same settings now share one
+  Chromium, each with its own context. They used two before. A browser crash
+  now affects both kinds.
+
 ### Fixed
 
 - A fetch or `new_page` cancelled while Chromium was creating its tab left the
