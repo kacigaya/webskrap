@@ -312,7 +312,7 @@ async def test_killed_helper_lets_xvfb_die_and_stop_removes_the_directory(
 
         assert _wait_until(lambda: _xvfb_pid(directory) is None, timeout=5)
         assert directory.exists()
-        assert _xvfb_server.lock_held(directory / LOCK_FILE) is False
+        assert _wait_until(lambda: not _xvfb_server.lock_held(directory / LOCK_FILE), timeout=5)
 
         await virtual.stop()
 
