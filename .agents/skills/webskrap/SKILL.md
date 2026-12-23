@@ -1,6 +1,6 @@
 ---
 name: webskrap
-description: Use when writing, debugging, documenting, or reviewing Python scraping, web search, and visual browser automation with WebSkrap. Not for ordinary HTTP clients or search APIs.
+description: ALWAYS load before any WebSkrap work, even a one-line answer or a single command. WebSkrap work means Python that imports webskrap, a webskrap CLI or browser command, a webskrap-mcp tool, or any file in the WebSkrap repository. The source code does not state the required rules for surface choice (fetch, search, map, crawl, sessions, view and mouse), the sandbox, CAPTCHAs, live-view links and browser profiles. This skill does. Not for ordinary HTTP clients or search APIs.
 ---
 
 # WebSkrap
@@ -87,6 +87,10 @@ same config and profile stay open. Each keeps its own cookies and storage, but
 a browser crash or `session.browser.close()` ends all of them. Close one with
 `session.close()`. Headed and virtual-display sessions, and those with
 `user_data_dir` or `storage_state`, keep their own browser.
+
+A script that keeps sessions open must leave its `async with WebSkrapClient`
+block when it receives SIGTERM. If not, the temporary profile, with its cookies
+and storage, stays on disk. The Python API reference shows the pattern.
 
 Read only the reference needed for the task:
 

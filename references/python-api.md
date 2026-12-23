@@ -65,6 +65,41 @@ sessions for unrelated callers.
 and profile in one Chromium, each in its own context. This cuts memory when many
 sessions stay open. A browser crash then ends all of them.
 
+## Long-running scripts
+
+A service manager stops a script with SIGTERM. Python then exits without the
+client's cleanup. On Linux, Chromium exits with the script, but the temporary
+profile directory, with its cookies and storage, stays on disk. Turn the signal
+into a normal exit from the `async with` block:
+
+```python
+import asyncio
+import signal
+
+from webskrap import WebSkrapClient
+
+
+async def main() -> None:
+    stop = asyncio.Event()
+    loop = asyncio.get_running_loop()
+    for sig in (signal.SIGINT, signal.SIGTERM):
+        loop.add_signal_handler(sig, stop.set)
+    async with WebSkrapClient(share_browser=True) as client:
+        session = await client.session("watch")
+        while not stop.is_set():
+            await session.fetch("https://example.com", text_only=True)
+            try:
+                await asyncio.wait_for(stop.wait(), 300)
+            except TimeoutError:
+                pass
+
+
+asyncio.run(main())
+```
+
+Wait on the event, not on `asyncio.sleep`, so the script stops at once.
+`add_signal_handler` is not available on Windows.
+
 ## Pages you drive yourself
 
 `session.new_page()` returns a CDP page with the session's profile and policies
