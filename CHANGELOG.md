@@ -9,6 +9,13 @@ history, so they summarize each release rather than list every change.
 
 ## [Unreleased]
 
+### Fixed
+
+- `webskrap browser close` no longer crashes for virtual-display sessions on
+  Python builds without `os.pidfd_open`, such as some uv builds of CPython 3.11.
+  The crash left Xvfb running and the session's profile, with its cookies, on
+  disk.
+
 ## [4.7.0] - 2026-12-23
 
 ### Added

@@ -175,9 +175,14 @@ def stop_detached(pid: int, directory: Path) -> None:
 def _signal_pidfd(pid: int, directory: Path) -> bool:
     """Signal ``pid`` through a pidfd opened before its identity is checked.
 
-    Returns False when this kernel offers no pidfds, so the caller uses the PID.
+    Returns False when this kernel or Python build offers no pidfds, so the
+    caller uses the PID.
     """
-    if sys.platform != "linux":
+    if (
+        sys.platform != "linux"
+        or not hasattr(os, "pidfd_open")
+        or not hasattr(signal, "pidfd_send_signal")
+    ):
         return False
     try:
         fd = os.pidfd_open(pid)
