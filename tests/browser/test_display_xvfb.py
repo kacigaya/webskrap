@@ -523,3 +523,29 @@ def test_stop_detached_waits_for_a_killed_display_to_release_its_lock(
         holder.wait(timeout=5)
 
     assert not directory.exists()
+
+
+@linux_only
+@pytest.mark.parametrize("missing", ["os.pidfd_open", "signal.pidfd_send_signal"])
+def test_stop_detached_stops_the_display_on_a_python_without_pidfds(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, missing: str
+) -> None:
+    directory = tmp_path / f"{DIRECTORY_PREFIX}nopidfd"
+    directory.mkdir()
+    server = _fake_xvfb(
+        tmp_path / "Xvfb",
+        "echo ok; while :; do read -r -t 1 _ || :; done",
+        directory / "Xauthority",
+    )
+    try:
+        assert server.stdout is not None
+        assert server.stdout.readline() == b"ok\n"
+        with monkeypatch.context() as patch:
+            patch.delattr(missing, raising=False)
+            display.stop_detached(server.pid, directory)
+        assert not _xvfb_alive(server.pid)
+    finally:
+        server.kill()
+        server.wait(timeout=5)
+
+    assert not directory.exists()
