@@ -9,6 +9,8 @@ history, so they summarize each release rather than list every change.
 
 ## [Unreleased]
 
+## [4.7.0] - 2026-12-23
+
 ### Added
 
 - `WebSkrapClient(share_browser=True)` runs compatible headless sessions as
@@ -1465,7 +1467,8 @@ entries below.
 
 Earlier releases (0.1.0 - 0.4.9) are recorded in the git history and tags only.
 
-[Unreleased]: https://github.com/kacigaya/webskrap/compare/v4.6.0...HEAD
+[Unreleased]: https://github.com/kacigaya/webskrap/compare/v4.7.0...HEAD
+[4.7.0]: https://github.com/kacigaya/webskrap/compare/v4.6.0...v4.7.0
 [4.6.0]: https://github.com/kacigaya/webskrap/compare/v4.5.0...v4.6.0
 [4.5.0]: https://github.com/kacigaya/webskrap/compare/v4.4.0...v4.5.0
 [4.4.0]: https://github.com/kacigaya/webskrap/compare/v4.3.0...v4.4.0
