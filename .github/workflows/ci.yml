@@ -4,7 +4,6 @@ on:
   push:
     branches: [main]
   pull_request:
-  workflow_call:
   workflow_dispatch:
 
 permissions:
@@ -84,7 +83,7 @@ jobs:
     steps: *test-steps
 
   # Browser tests need a Chrome for Testing download, so they run on one interpreter.
-  # Every OS runs them: process control and profile locks differ per platform.
+  # Every OS runs them on main: process control and profile locks differ per platform.
   browser:
     runs-on: ${{ matrix.os }}
     strategy:
@@ -124,6 +123,7 @@ jobs:
           if-no-files-found: error
 
   browser-other-os:
+    if: github.event_name != 'pull_request'
     name: browser (${{ matrix.os }}, ${{ matrix.shard }})
     runs-on: ${{ matrix.os }}
     strategy:
@@ -134,6 +134,7 @@ jobs:
     steps: *browser-steps
 
   live:
+    if: github.event_name != 'pull_request'
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
