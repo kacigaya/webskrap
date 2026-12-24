@@ -63,6 +63,6 @@ when the plugin depends on a patched release.
 ## Deployment
 
 The [Pages workflow](../.github/workflows/pages.yml) builds and deploys the
-site after a push to `main`, or when started manually. Repository Pages
-settings must use GitHub Actions as the source. Do not commit `out/` or
-`.next/`; both are generated and ignored.
+site after a push to `main` that changes `web/` or the workflow file, or when
+started manually. Repository Pages settings must use GitHub Actions as the
+source. Do not commit `out/` or `.next/`; both are generated and ignored.

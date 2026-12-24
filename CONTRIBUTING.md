@@ -83,8 +83,8 @@ lets the same rule catch an unsafe use somewhere else.
 | `browser` | Launches a local Chromium | `pytest -m browser` |
 | `live` | Hits public bot-detection demos | `WEBSKRAP_LIVE=1 pytest -m live` |
 
-CI runs the official Turnstile, reCAPTCHA, and hCaptcha test keys in
-`tests/live/`. The other live tests are opt-in because they depend on
+After a merge to `main`, CI runs the official Turnstile, reCAPTCHA, and hCaptcha
+test keys in `tests/live/`. The other live tests are opt-in because they depend on
 third-party sites. Browser tests need `webskrap install` to have run. Live suites
 honor `WEBSKRAP_CHROMIUM_SANDBOX=0`, and `WEBSKRAP_LIVE_VIRTUAL_DISPLAY=1` runs
 the headless suite on a private Xvfb display (Linux) instead of masking the
@@ -112,8 +112,20 @@ attributes.
   and exported names go in `__all__`.
 - Update docstrings and the docs site when behavior changes. Public functions,
   classes, and modules need docstrings — Ruff enforces this.
-- Make sure the checks above pass locally. CI runs unit tests on five Python
-versions and browser tests on Linux, macOS, and Windows.
+- Make sure the checks above pass locally. On a pull request, CI runs unit tests
+  on five Python versions, on macOS, and on Windows, and browser tests on Linux.
+- Browser tests on macOS and Windows, and the live CAPTCHA test keys, run after
+  the merge to `main`. For a platform-specific change, run them on your branch
+  first: `gh workflow run ci.yml --ref <branch>`.
+- The Pages workflow runs only when `web/` or `pages.yml` changes.
+
+## Releases
+
+Publishing a GitHub release starts the Publish workflow. It does not run the
+tests again. It waits up to 45 minutes for the CI run that the push to `main`
+started on the release commit, and uploads to PyPI only if that run succeeds.
+If the run failed or is missing, nothing is published. Get a green run for that
+commit, then re-run the Publish workflow.
 
 ## Changelog
 

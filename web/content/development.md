@@ -34,7 +34,7 @@ gate that CI enforces:
 pytest -q -m "not live" --cov=webskrap --cov-report=term-missing --cov-fail-under=85
 ```
 
-CI runs the suite on Python 3.11 to 3.15, type-checks `src/webskrap` with
+CI runs the unit tests on Python 3.11 to 3.15, type-checks `src/webskrap` with
 Pyright in `standard` mode, audits dependencies with `pip-audit`, and validates
 package metadata with `twine check` before any release upload.
 [CONTRIBUTING.md](https://github.com/kacigaya/webskrap/blob/main/CONTRIBUTING.md)
@@ -91,5 +91,5 @@ uv run ruff check .
 
 ## Publishing docs
 
-GitHub Actions deploys the docs from `main`. In the repository, set
-Settings > Pages > Source to GitHub Actions.
+GitHub Actions deploys the docs when a push to `main` changes `web/`. In the
+repository, set Settings > Pages > Source to GitHub Actions.
