@@ -5,9 +5,9 @@
 <h1 align="center">WebSkrap</h1>
 
 <p align="center">
-  <strong>Async-first Python scraping on its own Chrome DevTools Protocol
-  client, with persistent sessions, resource routing, stealth defaults, web
-  search, a CLI, and an MCP server for agents.</strong>
+  <strong>Async Python scraping over the Chrome DevTools Protocol, with
+  persistent sessions, resource routing, stealth defaults, web search, a CLI,
+  and an MCP server.</strong>
 </p>
 
 <p align="center">
@@ -27,9 +27,8 @@ pip install webskrap
 webskrap install
 ```
 
-`webskrap install` downloads Chrome for Testing. WebSkrap drives it through its
-own CDP client, with no Playwright. To upgrade from 2.x, read the
-[migration guide](docs/migration-3.0.md).
+`webskrap install` downloads Chrome for Testing. WebSkrap does not use
+Playwright. To upgrade from 2.x, read the [migration guide](docs/migration-3.0.md).
 
 ## Quickstart
 
@@ -59,9 +58,9 @@ async def main() -> None:
 asyncio.run(main())
 ```
 
-`fetch_many` fetches a finite batch in order with one browser. The pages share
-cookies and storage, and the first page error stops the batch. For large inputs
-or state across batches, use a [named session](https://kacigaya.github.io/webskrap/docs/user-guide/sessions/).
+`fetch_many` fetches pages in order in one browser, with shared cookies and
+storage. The first page error stops the batch. For large inputs or state across
+batches, use a [named session](https://kacigaya.github.io/webskrap/docs/user-guide/sessions/).
 
 Search uses Bing by default, DuckDuckGo with `engine="ddg"`, or Google with
 `engine="google"`. Google needs a virtual display or a headed browser.
@@ -88,8 +87,8 @@ refusal. Four opt-in options answer one widget each:
 | `solve_recaptcha=True` | `--solve-recaptcha` | Clicks a reCAPTCHA v2 or hCaptcha checkbox. |
 
 WebSkrap reads, copies and injects no token, and uses no outside solving
-service. For any other CAPTCHA, complete it by hand in a headed session, then
-keep the same session, profile and proxy:
+service. Complete any other CAPTCHA by hand in a headed session, then keep the
+same session, profile and proxy:
 
 ```bash
 webskrap browser open --headed --session manual URL
@@ -110,14 +109,14 @@ covers solvers, browser identity and [virtual displays](docs/virtual-display.md)
 - [Benchmarks](https://kacigaya.github.io/webskrap/docs/benchmarks/)
 - [Agent skill](.agents/skills/webskrap/SKILL.md)
 
-The `.claude/skills/webskrap/` and `.codex/skills/webskrap/` folders are
-symbolic links to `.agents/skills/webskrap/`. On Windows, enable Developer Mode
-and Git's `core.symlinks` before you clone.
+`.claude/skills/webskrap/` and `.codex/skills/webskrap/` are symbolic links to
+the agent skill. On Windows, enable Developer Mode and Git's `core.symlinks`
+before you clone.
 
 ## Security and contributing
 
-Read [SECURITY.md](SECURITY.md) for the security model and vulnerability
-reports, [CONTRIBUTING.md](CONTRIBUTING.md) for setup and checks, and
-[CHANGELOG.md](CHANGELOG.md) for changes.
+- [SECURITY.md](SECURITY.md): security model and vulnerability reports
+- [CONTRIBUTING.md](CONTRIBUTING.md): setup and checks
+- [CHANGELOG.md](CHANGELOG.md): changes
 
 <!-- mcp-name: io.github.kacigaya/webskrap -->
